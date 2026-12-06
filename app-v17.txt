@@ -1,0 +1,691 @@
+
+'use strict';
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],D=Dose;
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+const paths={pill:'M8 20a5.7 5.7 0 0 1-4-9.7l7-7a5.7 5.7 0 0 1 8 8l-7 7A5.7 5.7 0 0 1 8 20z M8 7l8 8',today:'M4 5h16v15H4z M4 10h16 M8 3v4 M16 3v4',meds:'M5 8h14v12H5z M7 8V4h10v4 M9 14h6 M12 11v6',log:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',care:'M12 20S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 11-9 11z'};
+const icon=k=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>';
+$('#logo').innerHTML=icon('pill');
+const dayNames=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+const tabs={today:'اليوم',meds:'أدويتي',log:'السجل',care:'المتابعة'};
+let page='today',data,db,ready=false,lastSync=0,onlineOK=false,syncBusy=false,invite='',filter='',span=7,noticeTimer,alarmSeen=new Set(),booting=true,lastAlarmPlan='',statusText='',writing=Promise.resolve();
+const native=!!window.ReactNativeWebView;
+let seq=0,requests=new Map();
+window.nativeResult=(id,ok,value)=>{const h=requests.get(id);if(!h)return;requests.delete(id);ok?h.resolve(value):h.reject(Object.assign(Error(value?.message||value),{status:value?.status}))};
+function bridge(op,arg={}){return new Promise((resolve,reject)=>{const id=++seq;requests.set(id,{resolve,reject});window.ReactNativeWebView.postMessage(JSON.stringify({id,op,arg}));setTimeout(()=>{if(requests.delete(id))reject(Error('تعذر الاتصال بالجهاز'))},op==='pick'?300000:35000)})}
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('dawai-one',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function idb(mode,fn){return new Promise((res,rej)=>{const t=db.transaction('kv',mode),r=fn(t.objectStore('kv'));t.oncomplete=()=>res(r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(Error('تعذّر حفظ البيانات'))})}
+function fresh(){return {plan:D.blank(zone),role:'patient',edit:true,token:'',base:'',queue:[],privacy:true,large:false,demo:false,linked:false,clock:{wake:'07:00',meal:'08:00',sleep:'22:00'}}}
+function save(){const snap=JSON.stringify(data);writing=writing.catch(()=>{}).then(()=>native?bridge('store',{value:snap}):idb('readwrite',s=>s.put(snap,'state')));return writing}
+function toast(t){$('#toast').textContent=t;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#toast').textContent='',4500)}
+function msg(e){toast(e.message||'تعذرت العملية');if($('#dialog').open){let el=$('#problem');if(!el){el=document.createElement('p');el.id='problem';el.className='notice';$('#inside').prepend(el)}el.textContent=e.message||'تعذرت العملية'}}
+function modal(title,body){$('#dlgtitle').textContent=title;$('#inside').innerHTML=body;if(!$('#dialog').open)$('#dialog').showModal()}
+function close(){if($('#dialog').open)$('#dialog').close()}
+$('#close').onclick=close;
+const field=(title,content)=>'<label class="field">'+title+content+'</label>';
+const inp=(id,value='',more='')=>'<input id="'+id+'" value="'+esc(value)+'" '+more+'>';
+const btn=(label,act,cls='',attr='')=>'<button type="button" class="'+cls+'" data-a="'+act+'" '+attr+'>'+label+'</button>';
+const fmt=(ms,opt)=>new Intl.DateTimeFormat('ar-SY',Object.assign({timeZone:data.plan.zone},opt)).format(ms);
+const tm=ms=>fmt(ms,{hour:'2-digit',minute:'2-digit'});
+const today=()=>D.day(Date.now(),data.plan.zone);
+const uid=()=>globalThis.crypto?.randomUUID?.()||('m'+Date.now().toString(36)+Math.random().toString(36).slice(2));
+function pic(m,recordKey){return m.photo?'<img class="photo" alt="صورة عبوة '+esc(m.name)+'" data-a="photo" data-key="'+esc(recordKey||'')+'" data-id="'+esc(m.id)+'" src="'+esc(m.photo)+'">':'<span class="fallback">'+icon('pill')+'</span>'}
+function setupURL(){return ''}
+async function api(route,body={},token=data.token){
+  const base=setupURL();if(!base)throw Error('افتح النسخة المشتركة من عنوان الخادم أو أدخل عنوانه في تطبيق الهاتف.');
+  if(native)return bridge('api',{base,route,body,token});
+  let response;try{response=await fetch(base+'/api/'+route,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)})}catch{throw Error('تعذر الاتصال بخادم المتابعة')}
+  const val=await response.json().catch(()=>({error:'خادم المتابعة غير متاح على هذا العنوان'}));if(!response.ok||val.error)throw Object.assign(Error(val.error),{status:response.status});return val;
+}
+function setTab(p){page=p;render();window.scrollTo(0,0)}
+function summary(){const date=today(),rows=D.doses(data.plan,date,date),taken=rows.filter(r=>data.plan.events[r.key]?.status==='taken').length;return {rows,taken}}
+function state(r){const e=data.plan.events[r.key],now=Date.now();if(e?.status==='taken')return ['تم تناولها',''];if(e?.status==='skipped')return ['تم تخطّيها','warn'];const until=data.role==='care'?e?.careUntil:e?.until;if(until>now)return ['مؤجّلة إلى '+tm(until),'blue'];if(r.at>now)return ['قادمة','blue'];return ['بانتظار التأكيد','warn']}
+function item(r,hero=false){const e=data.plan.events[r.key],st=state(r),can=r.at<=Date.now()&&!D.closed(e),attr='data-key="'+esc(r.key)+'"';
+  return '<article class="'+(hero?'hero':'card')+'">'+(hero?'<span class="pill">'+(can?'جرعة مستحقّة':'الجرعة القادمة')+'</span>':'')+'<div class="medrow">'+pic(r.m,r.key)+'<div><h'+(hero?'2':'3')+'>'+esc(r.m.name)+'</h'+(hero?'2':'3')+'><p>'+esc(r.s.qty)+' · '+esc(r.m.strength||r.m.form)+'</p></div><strong class="clock">'+tm(r.at)+'</strong></div>'+(r.m.note?'<p>'+esc(r.m.note)+'</p>':'')+(can&&Date.now()-r.at>=60000?'<p class="tip">تأخر الموعد · '+esc(r.m.lateNote||'راجع تعليمات الجرعة المنسية في النشرة أو مع الطبيب أو الصيدلي.')+'</p>':'')+'<span class="pill '+st[1]+'">'+st[0]+'</span>'+(e?.ts?'<small> '+(e.by==='care'?'المسؤول':'المريض')+' · '+tm(e.ts)+'</small>':'')+(e?.reason?'<p>سبب التخطي · '+esc(e.reason)+'</p>':'')+(e?.ack?'<p class="dim">اطّلع المسؤول '+tm(e.ack)+'</p>':'')+(can?'<div class="actions">'+btn(data.role==='care'?'أؤكد تناول الجرعة':'تناولت الجرعة','taken','primary',attr)+btn('ذكّرني لاحقًا','snooze','',attr)+btn('تخطّي الجرعة','skipped','',attr)+(data.role==='care'&&!e?.ack?btn('اطّلعت على التنبيه','ack','',attr):'')+'</div>':'')+'</article>';
+}
+function render(){
+ if(!data)return;document.body.classList.toggle('large',data.large);$('#role').textContent=data.demo?'تجربة توضيحية':data.role==='care'?'مقدّم الرعاية':'المريض';
+ $('#tabs').innerHTML=Object.entries(tabs).map(([k,t])=>btn(icon(k)+'<span>'+t+'</span>','tab',page===k?'on':'','data-page="'+k+'" '+(page===k?'aria-current="page"':''))).join('');
+ const {rows,taken}=summary(),active=data.plan.meds.filter(m=>m.until==null),canEdit=data.edit;
+ let html=data.demo?'<div class="notice spread"><span>أنت في مثال تجريبي مستقل</span>'+btn('إنهاء المثال','undemo')+'</div>':'';
+ if(data.token&&!onlineOK)html+='<div class="notice">تعرض الشاشة آخر نسخة محفوظة. آخر مزامنة '+(data.synced?tm(data.synced):'لم تكتمل')+'.</div>';
+ if(data.pendingMeds?.length)html+='<div class="notice">أدوية محفوظة على هذا الجهاز بانتظار المزامنة · '+data.pendingMeds.length+'</div>';
+ if(data.queue.length)html+='<div class="notice">حركات بانتظار المزامنة · '+data.queue.length+'</div>';
+ if(page==='today'){
+   const next=rows.find(r=>!D.closed(data.plan.events[r.key]));
+   html+='<div class="head"><div><div class="date">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</div><h1>أدويتي اليوم</h1></div>'+(canEdit?'<div class="actions">'+btn('＋ إضافة دواء','add','primary')+'</div>':'')+'</div>';
+   const pending=rows.filter(r=>r.at<=Date.now()&&!D.closed(data.plan.events[r.key])).length;
+   const remaining=rows.filter(r=>!D.closed(data.plan.events[r.key])).length;
+   if(rows.length){const pct=Math.round(100*taken/rows.length);
+    html+='<section class="progress-card" aria-label="تقدم اليوم"><div class="progress-ring" style="--progress:'+pct+'%"><strong>'+pct+'%</strong></div><div class="progress-details"><h3>التزام اليوم</h3><p>'+taken+' من '+rows.length+' جرعة تم تناولها</p><div class="progress-counts"><span><b>'+pending+'</b> مستحقة</span><span><b>'+remaining+'</b> متبقية</span></div></div></section>';
+   }
+   if(next)html+=item(next,true);
+   else html+='<section class="hero"><span class="pill">'+(rows.length?'جدول اليوم':'الجرعة القادمة')+'</span><h2>'+(rows.length?'اكتملت متابعة اليوم':active.length?'لا توجد جرعات اليوم':'أضف دواءك الأول')+'</h2><p>'+(active.length?(rows.length?'يمكنك مراجعة أوقات التسجيل أدناه.':'ستظهر هنا الجرعات المستحقّة بحسب أيام التكرار.'):'احتفظ بصورة العبوة وسجّل أول موعد حسب وصفتك.')+'</p>'+(!active.length&&canEdit&&!data.token?'<div class="actions">'+btn('تجربة مثال','demo')+'</div>':'')+'</section>';
+
+   const rest=rows.filter(r=>r!==next);if(rest.length)html+='<h2 class="section">بقية مواعيد اليوم</h2>'+rest.map(r=>item(r)).join('');
+   if(false)html+='<div class="card"><div class="row">'+icon('care')+'<h3>متابعة من هاتف آخر</h3></div><p>اختر من يتابع الجرعة ومتى يصله التنبيه.</p>'+btn('إعداد المتابعة','care','link')+'</div>';
+ }else if(page==='meds'){
+   html+='<div class="head"><h1>أدويتي</h1>'+(canEdit?'<div class="actions">'+btn('＋ إضافة دواء','add','primary')+'</div>':'')+'</div>';
+   if(!active.length)html+='<div class="card empty-card"><span class="fallback">'+icon('pill')+'</span><h2>أدويتك في مكان واحد</h2><p>أضف الدواء الأول لتظهر هنا صورته ومواعيده.</p></div>';
+   for(const m of active){html+='<article class="card"><div class="row">'+pic(m)+'<div><h2>'+esc(m.name)+'</h2><p>'+esc([m.strength,m.form].filter(Boolean).join(' · '))+'</p></div></div><p>'+esc(m.why)+'</p>'+(m.literature?'<p>'+sourceAnchor(m.literature)+'</p>':'')+'<p>'+esc(m.note)+'</p><div class="schedule-strip">'+m.slots.map(s=>'<span class="schedule-chip"><b>'+esc(s.time)+'</b>'+esc(s.qty)+'</span>').join('')+'</div><p class="dim">'+m.days.map(d=>dayNames[d]).join('، ')+' | '+esc(m.start)+' — '+esc(m.end||'مستمر')+'</p><div class="actions">'+(canEdit?btn('تعديل','edit','','data-id="'+esc(m.id)+'"'):'')+(m.rx?btn('عرض الوصفة','rx','','data-id="'+esc(m.id)+'"'):'')+'</div></article>'}
+ }else if(page==='log'){
+   html+='<div class="head"><h1>سجل الجرعات</h1></div><div class="toolbar">'+btn('اليوم','period',span===1?'primary':'','data-n="1"')+btn('آخر ٧ أيام','period',span===7?'primary':'','data-n="7"')+'<select id="filter" aria-label="تصفية حسب الدواء"><option value="">جميع الأدوية</option>'+Array.from(new Map(data.plan.meds.map(m=>[m.id,m])).values()).map(m=>'<option value="'+esc(m.id)+'" '+(filter===m.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></div>';
+   const list=D.doses(data.plan,D.add(today(),1-span),today()).filter(r=>(!filter||r.m.id===filter)&&r.at<=Date.now()).reverse();let prev='';
+   for(const r of list){if(r.date!==prev){html+='<h2 class="section">'+fmt(r.at,{weekday:'long',day:'numeric',month:'long'})+'</h2>';prev=r.date}html+=item(r)}
+   if(!list.length)html+='<p class="card">لا توجد جرعات مستحقة ضمن الفترة المحددة.</p>';
+ }else html+=carePage();
+ $('#main').innerHTML=html;
+ if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()};
+}
+function carePage(){return '<h1>تجربة الهاتف</h1><div class="card"><h2>إضافة دوائي إلى الشاشة الرئيسية</h2><p>في Safari اختر «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». افتح الأيقونة من الهاتف نفسه للعودة إلى بياناتك.</p></div><div class="card"><h2>تذكير من تقويم الهاتف</h2><p>انقل مواعيد الأيام السبعة القادمة إلى تقويم الهاتف ليذكّرك حتى عند إغلاق دوائي. يتضمن الملف التوقيت فقط. عند تعديل العلاج، احذف المواعيد السابقة من التقويم وأعد الاستيراد، ثم جدّدها للأسبوع التالي.</p><div class="actions">'+btn('تصدير مواعيد ٧ أيام','calendarWeek','primary')+btn('تجربة موعد بعد دقيقتين','calendarTest')+'</div></div><div class="card"><h2>التنبيه داخل الصفحة</h2><p>اترك الصفحة مفتوحة لظهور تنبيه الجرعة. تخزّن هذه التجربة البيانات على متصفحك. تحتاج متابعة المسؤول وتنبيهات القفل إلى النسخة المشتركة المتصلة بخادم دوائي.</p>'+btn('اختبار تنبيه الشاشة','test')+'</div><div class="card"><h2>سهولة القراءة</h2>'+btn(data.large?'الخط · كبير':'تكبير الخط','large')+'</div>'}
+let editing=null,photoDraft='',rxDraft='',demoBackup=null,notifOK=false;
+const formUnits = {
+ 'حبة':['حبة','نصف حبة','ربع حبة'], 'كبسولة':['كبسولة'], 'شراب':['مل','ملعقة صغيرة','ملعقة كبيرة'],
+ 'قطرة':['قطرة','مل'], 'بخاخ':['بخّة'], 'حقنة':['مل','وحدة','أمبولة'], 'مرهم':['تطبيق','غرام'], 'كريم':['تطبيق','غرام'],
+ 'تحميلة':['تحميلة'], 'لصقة':['لصقة'], 'كيس':['كيس']
+};
+const formGlyphs=['<ellipse cx="24" cy="24" rx="17" ry="12"/><path d="M12 34 36 14"/>','<rect x="15" y="5" width="18" height="38" rx="9" transform="rotate(40 24 24)"/><path d="m17 18 14 12"/>','<rect x="12" y="12" width="24" height="30" rx="6"/><path d="M16 12V5h16v7M12 25h24"/>','<path d="M24 5c-5 10-14 18-14 26a14 14 0 0 0 28 0C38 23 29 15 24 5Z"/>','<path d="M16 17h17v26H16zM19 17V9h19v6H24v2M42 10h3M42 5h3"/>','<path d="m8 40 9-9m-4-4 8 8m-4-4 21-21-8-8L9 23l8 8M28 4l12 12"/>','<path d="M13 5h23l-5 30H18zM19 35h11v8H19zM16 11h17"/>','<rect x="8" y="18" width="32" height="24" rx="5"/><path d="M6 18h36v-7H6zM12 27h24"/>','<path d="M24 4c-5 6-12 18-12 26a12 12 0 0 0 24 0C36 22 29 10 24 4Z"/>','<rect x="5" y="14" width="38" height="20" rx="8" transform="rotate(-35 24 24)"/><rect x="17" y="17" width="14" height="14" rx="3"/>','<rect x="10" y="6" width="28" height="36" rx="3"/><path d="M10 12h28M10 36h28M19 23h10"/>','<path d="M24 10v28M10 24h28"/>'];
+function glyph(path){return '<svg aria-hidden="true" viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>'}
+function formControls(value=''){
+ const custom=!!value && !formUnits[value];
+ return '<fieldset class="formpicker"><legend>اختر شكل الدواء</legend><div class="pictogrid">'+[...Object.keys(formUnits),'أخرى'].map((v,i)=>btn(glyph(formGlyphs[i]),'chooseForm','pictobutton','data-choice="'+v+'" title="'+v+'" aria-label="'+v+'" aria-pressed="'+(v===value||v==='أخرى'&&custom)+'"')).join('')+'</div><p id="selectedForm" class="form-selection" aria-live="polite">'+esc(value||'اضغط على صورة الشكل المناسب')+'</p><input id="form" aria-label="الشكل الدوائي اليدوي" maxlength="80" placeholder="اكتب الشكل الدوائي" value="'+esc(value)+'" '+(custom?'':'hidden')+'></fieldset>';
+}
+const otherUnit='__custom__';
+function unitOptions(form,current=''){
+ const opts=formUnits[form]||[];
+ return '<option value="">اختر الوحدة</option>'+opts.map(x=>'<option '+(x===current?'selected':'')+'>'+esc(x)+'</option>').join('')+'<option value="'+otherUnit+'" '+(current&&!opts.includes(current)?'selected':'')+'>إدخال يدوي</option>';
+}
+function slotHTML(s={time:'08:00',qty:''},form=''){
+ const old=(s.qty||'').trim(),match=old.match(/^([0-9٠-٩۰-۹]+(?:[.,٫/][0-9٠-٩۰-۹]+)?)\s+(.+)$/u);
+ const quantity=s.amount??(match?match[1]:'');
+ const unit=s.unit??(match?match[2]:(old||formUnits[form]?.[0]||''));
+ const custom=unit&&!formUnits[form]?.includes(unit);
+ const legacy=!!old&&!match&&!quantity;
+ return '<div class="slot dose-slot" data-legacy="'+(legacy?'1':'0')+'">'+field('الساعة','<input class="st" type="time" value="'+esc(s.time)+'" required>')+
+ field('الكمية حسب الوصفة','<input class="sq" inputmode="decimal" maxlength="16" value="'+esc(quantity)+'" '+(legacy?'':'required')+' placeholder="الكمية">')+
+ field('وحدة الجرعة','<select class="dose-unit" required>'+unitOptions(form,unit)+'</select>')+
+ '<input class="manual-unit" aria-label="وحدة الجرعة اليدوية" maxlength="60" placeholder="اكتب الوحدة" value="'+esc(custom?unit:'')+'" '+(custom?'required':'hidden')+'>'+
+ btn('×','removeSlot','','aria-label="حذف هذا الموعد"')+'</div>';
+}
+function readSlot(el){
+ const amount=el.querySelector('.sq').value.trim(),selected=el.querySelector('.dose-unit').value;
+ const unit=selected===otherUnit?el.querySelector('.manual-unit').value.trim():selected;
+ if(!unit||!amount&&el.dataset.legacy!=='1')throw Error('أدخل الكمية واختر الوحدة حسب الوصفة.');
+ if(amount){
+  const n=digits(amount).replace(/[٫,]/g,'.'),parts=n.split('/');
+  const positive=parts.length===2?parts.every(x=>/^\d+$/.test(x)&&Number(x)>0):/^\d+(?:\.\d+)?$/.test(n)&&Number(n)>0;
+  if(!positive)throw Error('أدخل كمية موجبة لكل موعد.');
+ }
+ return {time:el.querySelector('.st').value,qty:[amount,unit].filter(Boolean).join(' '),amount,unit};
+}
+function chooseForm(el){
+ const f=$('#form'),v=el.dataset.choice,custom=v==='أخرى',previous=f.value;
+ f.hidden=!custom;f.required=custom;f.value=custom?(formUnits[previous]?'':previous):v;
+ all('[data-a="chooseForm"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));
+ $('#selectedForm').textContent=custom?'شكل آخر':v;
+ if(custom)f.focus();
+ for(const slot of all('.slot')){
+  const sel=slot.querySelector('.dose-unit'),manual=slot.querySelector('.manual-unit');
+  const last=sel.value===otherUnit?manual.value:sel.value;
+  const retain=slot.dataset.legacy==='1'||sel.value===otherUnit;
+  const next=retain?last:(formUnits[v]?.includes(last)?last:formUnits[v]?.[0]||'');
+  sel.innerHTML=unitOptions(v,next);manual.hidden=sel.value!==otherUnit;manual.required=!manual.hidden;
+  manual.value=manual.hidden?'':next;
+ }
+}
+function photoControls(){
+ return '<input type="hidden" id="photo-target" value="photo"><span id="phstate" hidden></span><span id="rxstate" hidden></span><input type="file" accept="image/*" capture="environment" id="capture" hidden><input type="file" accept="image/*" id="gallery" hidden>';
+}
+async function applyAttachment(e,target,file){
+ if(!active(e)||!file)return;
+ const save=$('#medform button[type="submit"]');save.disabled=true;const ticket=++e.attachSerial;
+ try{
+  if(target==='rx'){const raw=await compress(file);if(active(e)&&ticket===e.attachSerial){rxDraft=raw;$('#rxstate').textContent='جاهزة للحفظ';}}
+  else if(target==='barcode')await readBarcode(e,file);
+  else await fromFile(file,true);
+ }finally{if(active(e)&&ticket===e.attachSerial)save.disabled=false;}
+}
+async function pickAttachment(source,requestedTarget){
+ const e=entry,target=requestedTarget||$('#photo-target').value;
+ if(!native){const input=$(source==='camera'?'#capture':'#gallery');input.dataset.target=target;input.click();return;}
+ const raw=await bridge('pick',{source});
+ if(raw&&active(e))await applyAttachment(e,target,await (await fetch(raw)).blob());
+}
+
+const notes=['قبل الطعام','مع الطعام','بعد الطعام','قبل النوم','عند الاستيقاظ'];
+const plate='<circle cx="28" cy="24" r="14"/><circle cx="28" cy="24" r="9"/><path d="M5 10v12m-3-12v8q3 6 6 0v-8M5 22v16"/>';
+const noteGlyphs=[plate+'<path d="M10 42h18m-4-4 4 4-4 4"/>',plate,plate+'<path d="M28 42H10m4-4-4 4 4 4"/>','<path d="M32 8A18 18 0 1 0 41 33 17 17 0 0 1 32 8Z"/><path d="M39 5v10m-5-5h10"/>','<circle cx="24" cy="21" r="10"/><path d="M24 3v5m0 26v5M6 21H1m41 0h5M11 8l4 4m18 18 4 4m0-26-4 4M15 30l-4 4M5 44h38"/>'];
+function intervalControls(){
+ return '<fieldset class="formpicker"><legend>تكرار الجرعات حسب الوصفة</legend>'+field('وقت البداية المعتمد','<input type="time" id="intervalStart">')+'<div class="checks">'+[2,4,6,8,12,24].map(h=>btn(h===2?'كل ساعتين':h===4?'كل 4 ساعات':'كل '+h+' ساعة','interval','','data-hours="'+h+'" aria-pressed="false"')).join('')+btn('مواعيد مخصصة','manualSchedule')+'</div><p class="tip" id="intervalHelp">اختر وقت البداية والفاصل الموصوف. راجع الكمية لكل موعد قبل الحفظ.</p></fieldset>';
+}
+function setIntervalSlots(hours){
+ const times=D.intervalTimes($('#intervalStart').value,hours);
+ if($('#approvedDate'))$('#start').value=$('#approvedDate').value;
+ const previous=all('.slot');
+ if(previous.length>1&&!window.confirm('استبدال مواعيد النموذج الحالية بالمواعيد الجديدة؟ راجع الكميات لكل موعد.'))return;
+ const known=new Map(previous.map(el=>[el.querySelector('.st').value,el]));
+ $('#slots').innerHTML=times.map(time=>{
+  const old=known.get(time);if(!old)return slotHTML({time,qty:''},$('#form').value);
+  try{return slotHTML(readSlot(old),$('#form').value)}catch{return slotHTML({time,qty:''},$('#form').value)}
+ }).join('');
+ all('[data-a="interval"]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.hours)===hours)));
+ $('#intervalHelp').innerHTML='المواعيد حسب الفاصل المختار:<span class="time-list" dir="ltr">'+times.map(t=>'<b>'+esc(t)+'</b>').join('')+'</span>أدخل الكمية حسب الوصفة وراجع الأوقات قبل الحفظ.';
+}
+function lateNotice(r){
+ return '<div class="card"><h3>تأخر موعد الجرعة</h3><p>الموعد الأصلي: '+esc(tm(r.at))+' · الوقت الحالي: '+esc(tm(Date.now()))+'</p><p>تعليمات التأخر أو الجرعة المنسية: '+esc(r.m.lateNote||'لم تُسجّل تعليمات لهذا الدواء. راجع النشرة أو الطبيب أو الصيدلي قبل اتخاذ قرار بشأن الجرعة أو تعديل مواعيدها.')+'</p><p>لا تغيّر الجرعة أو تضاعفها أو تعدّل الفاصل من تلقاء نفسك. سجّل التناول فقط إذا تم فعلاً.</p></div>';
+}
+function medForm(m,afterDelay=false){
+ editing=m;photoDraft=m?.photo||'';rxDraft=m?.rx||'';
+ modal(m?'تعديل الدواء':'إضافة دواء','<form id="medform"><section class="form-section"><h3>'+icon('pill')+' بطاقة الدواء</h3>'+controls()+inp('strength',m?.strength,'type="hidden"')+formControls(m?.form)+photoControls()+'</section><section class="form-section"><h3>'+icon('today')+' مواعيد الجرعات</h3>'+intervalControls()+'<div id="slots">'+(m?.slots||[{time:'08:00',qty:''}]).map(v=>slotHTML(v,m?.form||'')).join('')+'</div><div class="actions">'+btn('＋ موعد آخر','slot')+btn('توقيت مرتبط بروتيني','anchor')+btn('تكرار نفس الجرعة','copyDose')+'</div><div id="routinebox"></div></section><section class="form-section"><h3>'+icon('log')+' تعليمات الدواء</h3>'+field('تعليمات التناول',inp('note',m?.note,'maxlength="500" placeholder="حسب الوصفة"'))+'<div class="checks">'+notes.map((t,i)=>btn('<span>'+t+'</span>'+glyph(noteGlyphs[i]),'note','note-picture','data-note="'+t+'" aria-pressed="'+(m?.note||'').split('، ').includes(t)+'"')).join('')+'</div></section><details class="advanced"><summary>تفاصيل إضافية (اختياري)</summary>'+field('سبب تناول الدواء',inp('why',m?.why,'maxlength="500" placeholder="حسب الوصفة"'))+'<div class="grid">'+field('تعليمات التأخر أو الجرعة المنسية (من النشرة أو الطبيب)', '<textarea id="lateNote" maxlength="500" placeholder="أدخل التعليمات الخاصة بهذا الدواء">'+esc(m?.lateNote||'')+'</textarea>')+'</div><section class="form-section"><h3>'+icon('today')+' مدة العلاج</h3><div class="grid">'+field('من تاريخ',inp('start',m?.start||today(),'type="date" required'))+field('إلى تاريخ (فارغ للمستمر)',inp('end',m?.end,'type="date"'))+'</div><b>أيام التكرار</b><div class="checks">'+dayNames.map((n,i)=>'<label><input type="checkbox" class="weekday" value="'+i+'" '+(!m||m.days.includes(i)?'checked':'')+'> '+n+'</label>').join('')+'</div><p class="tip">يبدأ الجدول من وقت الحفظ. تبقى الجرعات السابقة في السجل عند التعديل.</p></section></details><div class="savebar"><button class="primary full" type="submit">حفظ الدواء والمواعيد</button></div></form>');
+ initEntry(m);
+ $('#intervalStart').value=afterDelay?'':m?.slots?.[0]?.time||'08:00';
+ if(afterDelay){
+  $('#intervalStart').insertAdjacentHTML('beforebegin','<p class="tip">حدّد أول موعد مستقبلي حسب تعليمات الطبيب أو الصيدلي.</p>'+field('تاريخ أول جرعة معتمدة','<input type="date" id="approvedDate" required value="'+today()+'">'));
+  $('#intervalHelp').insertAdjacentHTML('afterend','<label class="field"><span><input type="checkbox" id="approvedSchedule" required> راجعت تعليمات الجرعة المنسية وأؤكد المواعيد الجديدة.</span></label>');
+ }
+ for(const id of ['capture','gallery'])$('#'+id).onchange=ev=>{const input=ev.target,file=input.files[0];input.value='';applyAttachment(entry,input.dataset.target,file).catch(msg)};
+ $('#slots').onchange=ev=>{
+  const select=ev.target;if(!select.matches('.dose-unit'))return;
+  const slot=select.closest('.slot'),manual=slot.querySelector('.manual-unit');
+  manual.hidden=select.value!==otherUnit;manual.required=!manual.hidden;
+  if(!manual.hidden)manual.focus();
+ };
+ $('#medform').onsubmit=async ev=>{ev.preventDefault();const button=ev.submitter;button.disabled=true;
+ try{const m={id:editing?.id||uid(),name:$('#name').value.trim(),barcode:gtin($('#barcode').value),strength:$('#strength').value.trim(),form:$('#form').value.trim(),why:$('#why').value.trim(),note:$('#note').value.trim(),lateNote:$('#lateNote').value.trim(),photo:photoDraft,rx:rxDraft,literature:entry.source,photoSource:entry.photoSource,start:$('#start').value,end:$('#end').value,days:all('.weekday:checked').map(e=>+e.value),slots:all('.slot').map(readSlot)};
+ if($('#barcode').value.trim()&&!m.barcode)throw Error('تحقق من رقم الباركود أو اتركه فارغاً.');
+ if(!m.name||!m.days.length||m.slots.some(s=>!s.qty)||!m.slots.length||new Set(m.slots.map(s=>s.time)).size!==m.slots.length||m.end&&m.end<m.start)throw Error('راجع الاسم وأيام التكرار والجرعات وتواريخها، واجعل لكل موعد ساعة مختلفة.');
+ let effectiveFrom=null;
+ if(afterDelay){
+  if(!$('#approvedSchedule').checked)throw Error('أكّد مراجعة التعليمات والمواعيد.');
+  const first=D.instant($('#approvedDate').value,$('#intervalStart').value,data.plan.zone),now=Date.now();
+  if(!Number.isFinite(first)||first<=now)throw Error('اختر تاريخاً ووقتاً مستقبليين معتمدين.');
+  const candidate={...m,from:first,until:null};
+  const date=today();if(first-now>365*86400000)throw Error('حدد موعداً خلال سنة.');
+  const last=D.add(date,Math.max(8,Math.ceil((first-now)/86400000)+1));
+  if(last>D.add(date,366))throw Error('حدد موعداً خلال سنة.');
+  const upcoming=D.doses({zone:data.plan.zone,meds:[candidate]},date,last);
+  if(upcoming[0]?.at!==first)throw Error('المواعيد الناتجة تبدأ في وقت مختلف. راجع تاريخ البدء وأيام التكرار والأوقات حتى يكون أول موعد هو الموعد المعتمد.');
+  effectiveFrom=first;
+ }
+ if(!editing){await saveNewMed(m)}else if(data.token){await api('med',{revision:editingRevision,med:m,effectiveFrom});await sync(true)}else{const now=Date.now(),old=data.plan.meds.find(x=>x.id===m.id&&x.until==null);if(old)old.until=Math.max(now,old.from);data.plan.meds.push({...m,from:effectiveFrom??(old?now:Math.floor(now/60000)*60000),until:null});data.plan.revision++;await persist()}
+ close();setTab('meds');toast(data.pendingMeds?.length?'حُفظ الدواء على الجهاز. ستكتمل المزامنة عند الاتصال.':'تم حفظ الدواء وجدوله');refreshAlarms().catch(msg);if(data.token)sync().catch(msg)
+ }catch(e){msg(e)}finally{button.disabled=false}};
+}
+let editingRevision=0;
+async function saveNewMed(m){
+ const row={...m,from:Math.floor(Date.now()/60000)*60000,until:null};
+ data.plan.meds.push(row);data.plan.revision++;
+ if(data.token){data.pendingMeds??=[];data.pendingMeds.push(row)}
+ await persist();
+}
+function overlayPending(){
+ for(const row of data.pendingMeds||[])if(!data.plan.meds.some(m=>m.id===row.id))data.plan.meds.push(row);
+}
+async function compress(file){
+ if(!file.type.startsWith('image/'))throw Error('اختر ملف صورة');const url=URL.createObjectURL(file);
+ try{const im=new Image();im.src=url;await im.decode();const ratio=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*ratio);c.height=Math.round(im.height*ratio);const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);for(const q of [.8,.6,.4]){const s=c.toDataURL('image/jpeg',q);if(s.length<600000)return s}throw Error('اختر صورة أصغر')}finally{URL.revokeObjectURL(url)}
+}
+async function persist(){if(!data.demo)await save()}
+function observePlan(){for(const q of data.queue)D.record(data.plan.events,q.key,q.action,data.role,q.time,q.reason,q.until)}
+let syncing=null;
+async function sync(force=false){
+ if(!data.token||data.demo)return;if(syncing){await syncing;if(force)return sync(false);return}
+ syncing=(async()=>{try{
+  const read=()=>api('state');let v=await read();
+  // Apply queued decisions in their original order. The server arbitrates final states.
+  for(const row of [...(data.pendingMeds||[])]){await api('addLocal',{med:row});data.pendingMeds=data.pendingMeds.filter(m=>m.id!==row.id);await persist()}
+  for(const q of [...data.queue]){await api('event',q);data.queue=data.queue.filter(x=>x.id!==q.id);await persist()}
+  v=await read();data.plan=v.plan;data.role=v.role;data.edit=v.edit;data.linked=v.linked;data.vapid=v.vapid;data.subscribed=v.subscribed;data.synced=Date.now();onlineOK=true;overlayPending();observePlan();await persist();
+ }catch(e){onlineOK=false;if(e.status===401){data=fresh();await save();invite='';toast('انتهى ربط هذا الجهاز وتم مسح نسخته المحلية.')}else if(force)throw e}
+ finally{if(!$('#dialog').open)render()}})();
+ try{await syncing}finally{syncing=null}await refreshAlarms();
+}
+function getRow(key){const d=key.split('/')[2];return D.doses(data.plan,d,d).find(r=>r.key===key)}
+async function apply(key,action,reason='',until=0){
+ const r=getRow(key);if(!r||r.at>Date.now())throw Error('الموعد غير مستحق');
+ if(D.closed(data.plan.events[key])){close();render();return}
+ const q={id:uid(),key,action,reason,until,time:Date.now()};
+ if(data.token)data.queue.push(q);
+ D.record(data.plan.events,key,action,data.role,q.time,reason,until);await persist();close();render();
+ if(data.token)await sync();await refreshAlarms();toast(data.queue.length?'محفوظ على الجهاز وبانتظار المزامنة':'تم حفظ الحالة')
+}
+async function refreshAlarms(){
+ if(!native||!notifOK||data.demo||data.role!=='patient')return;
+ const t=today(),now=Date.now(),upcoming=D.doses(data.plan,D.add(t,-1),D.add(t,35)).map(r=>({key:r.key,at:D.alertAt(r,data.plan.events[r.key],'patient',data.plan),body:data.privacy?'حان موعد الجرعة. افتح التطبيق للاطّلاع على التفاصيل.':r.m.name+' · '+r.s.qty})).filter(x=>Number.isFinite(x.at)&&x.at>now).sort((a,b)=>a.at-b.at);
+ const chosen=upcoming.slice(0,48),sig=JSON.stringify(chosen);if(sig===lastAlarmPlan)return;
+ await bridge('alarms',{list:chosen});lastAlarmPlan=sig;
+ if(chosen.length)statusText='تنبيهات المريض المحلية مجدولة حتى '+fmt(chosen.at(-1).at,{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})+'. افتح التطبيق قبل نهاية هذه المدة لتجديدها.';
+}
+async function enable(){
+ if(data.demo)throw Error('أنه المثال أولًا لتفعيل تنبيهات جهازك.');
+ if(native){
+  const result=await bridge('enable',{push:!!data.token&&data.role==='care'});notifOK=result.granted;if(!notifOK)throw Error('الإذن معطّل. اسمح بإشعارات التطبيق من إعدادات الجهاز.');
+  if(result.token)await api('subscribe',{type:'expo',token:result.token});
+  lastAlarmPlan='';await refreshAlarms();statusText=statusText||'إذن الإشعارات مُفعّل.';
+ }else{
+  if(!data.token||!setupURL())throw Error('التنبيهات عند الإغلاق تتطلب ملفًا مشتركًا على عنوان HTTPS. يمكنك اختبار تنبيه الشاشة الآن.');
+  if(!('serviceWorker' in navigator)||!('PushManager' in window))throw Error('افتح التطبيق من الشاشة الرئيسية على هاتف يدعم الإشعارات وعبر HTTPS.');
+  const grant=await Notification.requestPermission();if(grant!=='granted')throw Error('اسمح بالإشعارات من إعدادات التطبيق أو المتصفح.');
+  const reg=await navigator.serviceWorker.ready;await sync(true);
+  const key=Uint8Array.from(atob(data.vapid.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+  await api('subscribe',{type:'web',endpoint:sub.endpoint});data.subscribed=true;await persist();statusText='تم تفعيل إشعارات هذا الجهاز عبر خادم المتابعة.';
+ }
+ toast('تم تفعيل التنبيهات');render()
+}
+function demo(){
+ if(data.token||data.plan.meds.length)return;demoBackup=structuredClone(data);data=fresh();data.demo=true;const t=today(),n=Date.now(),p=D.parts(n,data.plan.zone),hour=p.hour+':'+p.minute;
+ data.plan.meds=[{id:'sample',name:'دواء تجريبي',strength:'تركيز توضيحي',form:'أقراص',why:'مثال للتعرّف على بطاقة الدواء',note:'تعليمات توضيحية · حسب الوصفة',photo:DEMO_IMAGE,rx:'',start:t,end:'',days:[0,1,2,3,4,5,6],slots:[...new Set([hour,'23:55'])].map(time=>({time,qty:'جرعة تجريبية'})),from:n-86400000,until:null}];render();
+}
+function connectionForm(join){
+ if(!native&&!setupURL())return modal('تشغيل المتابعة على جهازين','<p>تعمل هذه النسخة المحلّية على جهاز واحد. لربط الهاتفين افتح النسخة المشتركة من عنوان الخادم على كليهما، ثم أنشئ الدعوة من هاتف المريض.</p><p>تتضمن الحزمة الكاملة ملف Dawai.exe ودليل إعداد الاتصال بالهاتفين.</p>');
+ if(data.demo)throw Error('أنه المثال أولًا.');if(join&&data.plan.meds.length)throw Error('استخدم جهازًا أو ملف متصفح مستقلًا للمسؤول كي تبقى سجلاتك المحلية محفوظة.');
+ modal(join?'قبول دعوة المريض':'بدء متابعة مشتركة','<form id="connect">'+(native?field('عنوان خادم المتابعة (HTTPS)',inp('base',data.base,'type="url" dir="ltr" required placeholder="https://…"'))+'<details><summary>كيف أحصل على عنوان الخادم؟</summary><p>العنوان يأتي من الجهاز الذي يشغّل خادم دوائي. إذا كنت تستخدم حزمة ويندوز، شغّل Dawai.exe ثم اربط الكمبيوتر والهاتفين بشبكة Tailscale الخاصة نفسها. على الكمبيوتر نفّذ الأمر التالي بعد تفعيل HTTPS في الشبكة.</p><p dir="ltr"><code>tailscale serve --bg 8765</code></p><p>انسخ رابط HTTPS الظاهر إلى الهاتفين. أبقِ الكمبيوتر متصلاً أثناء المتابعة. إذا أعدّ الخادم شخص آخر، اطلب منه الرابط.</p></details>':'')+'<p class="consent">'+(join?'بعد قبول الدعوة سيتمكن هذا الجهاز من مشاهدة الأدوية وصورها وحالة الجرعات.':'سيُحفظ جدول الأدوية وصوره وسجل الجرعات على خادم المتابعة. يمكنك بعدها دعوة المسؤول وإلغاء الربط من هذا الجهاز.')+'</p>'+(join?field('رمز الدعوة',inp('code','','required autocapitalize="characters" dir="ltr"')):'')+'<button class="primary full">'+(join?'أوافق وأربط الجهاز':'أوافق وأبدأ المتابعة')+'</button></form>');
+ $('#connect').onsubmit=async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{if(native){const url=new URL($('#base').value);if(url.protocol!=='https:')throw Error('أدخل عنوان HTTPS للخادم');data.base=url.origin}
+ const v=join?await api('join',{code:$('#code').value.trim().toUpperCase()},''):await api('new',{zone:data.plan.zone,initial:data.plan},'');
+ data.token=v.token;data.plan=v.plan;data.role=join?'care':'patient';data.edit=join?v.edit:true;await persist();close();await sync(true);render();toast('تم ربط الملف بهذا الجهاز')
+ }catch(err){msg(err)}finally{button.disabled=false}};
+}
+async function dispatch(el){
+ const a=el.dataset.a,id=el.dataset.id,key=el.dataset.key;
+ const med=id&&data.plan.meds.filter(m=>m.id===id).at(-1);
+ if(['look','result','usePhoto','useName','readPhoto','moreResults','ocrLine','ocrStrength'].includes(a))return entryAction(a,el);
+ if(a==='correctStrength'){const value=prompt('صحّح قراءة التركيز كما يظهر على العبوة', $('#strength').value);if(value!==null){$('#strength').value=value.trim().slice(0,100);drawPhoto(entry)}return}
+ if(a==='quickCamera')return pickAttachment('camera','photo');
+ if(a==='quickSearch'){$('#name').focus();return;}
+ if(a==='quickBarcode'){$('#barcodeBox').hidden=false;$('#barcode').focus();return;}
+ if(a==='barcodeCamera'||a==='barcodeGallery')return pickAttachment(a==='barcodeCamera'?'camera':'library','barcode');
+ if(a==='barcodeLookup')return lookupBarcode(entry);
+ if(a==='barcodeUse')return useBarcode(entry);
+ if(a==='chooseForm')return chooseForm(el);
+ if(a==='attachCamera'||a==='attachGallery')return pickAttachment(a==='attachCamera'?'camera':'library');
+ if(a==='photoFirst'){editingRevision=data.plan.revision;medForm(null);return pickAttachment('camera')}
+ if(a==='calendarWeek'||a==='calendarTest')return prepareCalendar(a==='calendarTest');
+ if(a==='tab')return setTab(el.dataset.page);
+ if(a==='add'||a==='edit'){editingRevision=data.plan.revision;return medForm(a==='edit'?med:null)}
+ if(a==='care')return setTab('care');
+ if(a==='demo')return demo();
+ if(a==='undemo'){data=demoBackup||fresh();demoBackup=null;filter='';return setTab('today')}
+ if(a==='photo'||a==='rx'){const m=key?getRow(key)?.m:med;if(!m)return;return modal(a==='rx'?'صورة الوصفة':m.name,'<img class="bigimage" alt="صورة مكبّرة" src="'+esc(a==='rx'?m.rx:m.photo)+'">')}
+ if(a==='interval')return setIntervalSlots(Number(el.dataset.hours));
+ if(a==='manualSchedule'){all('[data-a="interval"]').forEach(b=>b.setAttribute('aria-pressed','false'));$('#intervalHelp').textContent='عدّل المواعيد والجرعات يدوياً وفق الوصفة.';return;}
+ if(a==='reviseLate'){
+  const r=getRow(key);if(!r||!data.edit)return;
+  const event=data.plan.events[key];if(event?.status!=='taken')throw Error('سجّل حالة الجرعة أولاً.');
+  const current=data.plan.meds.find(m=>m.id===r.m.id&&m.until==null);if(!current)throw Error('لا يوجد جدول نشط للتعديل.');
+  editingRevision=data.plan.revision;medForm(current,true);
+  $('#intervalStart').value='';$('#intervalHelp').textContent='أدخل وقت البداية الجديد والفاصل الذي أجازه الطبيب أو الصيدلي، ثم راجع جميع المواعيد والكمية. يبدأ التعديل من لحظة الحفظ.';
+  $('#intervalStart').scrollIntoView({block:'nearest'});return;
+ }
+ if(a==='copyDose'){
+  const slots=all('.slot');if(slots.length<2){toast('أضف أكثر من موعد أولاً');return;}
+  const first=readSlot(slots[0]);
+  if(!window.confirm('هل الوصفة تحدد الكمية والوحدة نفسهما في جميع المواعيد؟ سيُستبدل مقدار كل موعد بالكمية والوحدة المدخلتين في الموعد الأول.'))return;
+  $('#slots').innerHTML=slots.map(el=>slotHTML({...first,time:el.querySelector('.st').value},$('#form').value)).join('');
+  toast('تم النسخ. راجع جميع الجرعات حسب الوصفة.');return;
+ }
+ if(a==='slot'){if(all('.slot').length<12)$('#slots').insertAdjacentHTML('beforeend',slotHTML(undefined,$('#form').value));return}
+ if(a==='removeSlot'){if(all('.slot').length>1)el.closest('.slot').remove();else toast('يلزم موعد واحد على الأقل');return}
+ if(a==='note'){const s=$('#note'),t=el.dataset.note,parts=s.value.split('، ').filter(Boolean),selected=!parts.includes(t);s.value=(selected?parts.concat(t):parts.filter(v=>v!==t)).join('، ');el.setAttribute('aria-pressed',String(selected));return}
+ if(a==='anchor'){
+ $('#routinebox').innerHTML='<div class="card">'+field('مرجع الموعد','<select id="anchor"><option value="wake">وقت الاستيقاظ</option><option value="meal">وقت الوجبة</option><option value="sleep">وقت النوم</option></select>')+field('الفاصل بالدقائق (القيمة السالبة تعني قبل الوقت)',inp('offset','0','type="number" min="-720" max="720"'))+'<p id="resultTime"></p>'+btn('تطبيق على آخر موعد','setanchor')+'</div>';
+ const calc=()=>{const val=data.clock[$('#anchor').value],delta=Number($('#offset').value),[h,m]=val.split(':').map(Number);if(!Number.isInteger(delta)||Math.abs(delta)>720)return '';const n=(h*60+m+delta+1440)%1440;return [Math.floor(n/60),n%60].map(x=>String(x).padStart(2,'0')).join(':')};
+ const update=()=>{const t=calc();$('#resultTime').textContent='الساعة الفعلية · '+(t||'راجع الفاصل');$('#resultTime').dataset.t=t};$('#anchor').onchange=update;$('#offset').oninput=update;update();return
+ }
+ if(a==='setanchor'){const v=$('#resultTime').dataset.t;if(v){all('.st').at(-1).value=v;$('#routinebox').innerHTML=''}return}
+ if(a==='period'){span=+el.dataset.n;return render()}
+ if(a==='taken'||a==='ack'){if(a==='ack')return apply(key,a);
+  const r=getRow(key),late=Date.now()-r.at>=60000;
+  modal('تأكيد تناول الجرعة','<p>'+esc(r.m.name)+' · '+esc(r.s.qty)+' · '+tm(r.at)+'</p>'+(late?lateNotice(r):'')+btn('تأكيد التناول الآن','confirmTaken','primary','data-key="'+esc(key)+'"'));return}
+ if(a==='confirmTaken'){
+  const r=getRow(key),late=r&&Date.now()-r.at>=60000;
+  await apply(key,'taken');
+  if(late&&data.edit&&data.plan.events[key]?.status==='taken'){
+   modal('مراجعة المواعيد المتبقية',lateNotice(r)+'<p>تم تسجيل التناول. يمكنك الإبقاء على الجدول أو إدخال جدول معتمد جديد. لا يتم تغيير المواعيد تلقائياً بسبب التأخر وحده.</p><div class="actions">'+btn('الإبقاء على المواعيد','dismissLate','primary')+btn('تعديل المواعيد المعتمدة','reviseLate','','data-key="'+esc(key)+'"')+'</div>');
+  }return;
+ }
+ if(a==='dismissLate')return close();
+ if(a==='skipped'){modal('تخطّي الجرعة',field('السبب (اختياري)',inp('reason','','maxlength="300"'))+btn('تسجيل التخطي','confirmSkip','primary','data-key="'+esc(key)+'"'));return}
+ if(a==='confirmSkip')return apply(key,'skipped',$('#reason').value.trim());
+ if(a==='snooze'){modal('تأجيل التذكير','<p>تأجيل التنبيه لا يغيّر الجرعة الموصوفة.</p><div class="actions">'+[5,10,15,30].map(n=>btn(n+' دقائق · '+tm(Date.now()+n*60000),'delay','','data-key="'+esc(key)+'" data-n="'+n+'"')).join('')+'</div>');return}
+ if(a==='delay')return apply(key,'snooze','',Date.now()+Number(el.dataset.n)*60000);
+ if(a==='privacy'||a==='large'){data[a]=!data[a];await persist();render();return refreshAlarms()}
+ if(a==='test'){
+  if(native){if(data.role==='care'&&data.token)await api('test');else await bridge('test');toast('طُلب تنبيه تجريبي. راقب إشعارات الهاتف.')}
+  else if(data.token&&data.subscribed){await api('test');toast('أُرسل طلب الاختبار إلى خدمة الإشعارات')}
+  else{navigator.vibrate?.(180);modal('اختبار تنبيه الشاشة','<p>ظهر تنبيه الاختبار داخل التطبيق.</p><p class="tip">يمكن اختبار وصول إشعار والهاتف مقفل بعد تفعيل تنبيهات الجهاز.</p>')}return
+ }
+ if(a==='enable')return enable();
+ if(a==='start'||a==='join')return connectionForm(a==='join');
+ if(a==='sync'){await sync(true);toast('اكتملت المزامنة');return}
+ if(a==='invite'){modal('دعوة مقدّم رعاية','<p>سيتمكن حامل الرمز من رؤية صور الأدوية والوصفة وسجل الجرعات وتأكيد التناول.</p>'+field('الصلاحية','<select id="scope"><option value="view">متابعة الجرعات وتأكيدها</option><option value="edit">متابعة الجرعات وتعديل الأدوية</option></select>')+btn('أوافق وأنشئ رمز الدعوة','makeinvite','primary'));return}
+ if(a==='makeinvite'){invite=(await api('invite',{edit:$('#scope').value==='edit'})).code;close();return render()}
+ if(a==='revoke'){modal('إلغاء ربط المسؤولين','<p>يتوقف وصول جميع الأجهزة المدعوة عند اتصالها التالي.</p>'+btn('تأكيد إلغاء الربط','yesrevoke','primary'));return}
+ if(a==='yesrevoke'){await api('revoke');invite='';close();return sync(true)}
+ if(a==='config'){modal('تنبيهات المسؤول',field('وضع المتابعة','<select id="mode"><option value="late">بعد مهلة دون تأكيد</option><option value="direct">في موعد الجرعة</option></select>')+field('المهلة بالدقائق',inp('grace',data.plan.grace,'type="number" min="1" max="240"'))+btn('حفظ وضع المتابعة','saveconfig','primary'));$('#mode').value=data.plan.mode;return}
+ if(a==='saveconfig'){const mode=$('#mode').value,grace=Number($('#grace').value);if(!Number.isInteger(grace)||grace<1||grace>240)throw Error('أدخل مهلة بين دقيقة و٢٤٠ دقيقة');if(data.token)await api('config',{mode,grace});data.plan.mode=mode;data.plan.grace=grace;await persist();close();return render()}
+ if(a==='routine'){modal('أوقات الروتين اليومي',Object.entries({wake:'الاستيقاظ',meal:'الوجبة المرجعية',sleep:'النوم'}).map(([k,v])=>field(v,inp(k,data.clock[k],'type="time" required'))).join('')+'<p class="tip">تُستخدم هذه الأوقات عند ضبط موعد الدواء. لتغيير موعد محفوظ، عدّل بطاقة الدواء.</p>'+btn('حفظ الأوقات','saveroutine','primary'));return}
+ if(a==='saveroutine'){for(const k of Object.keys(data.clock))if(!$('#'+k).value)throw Error('أكمل الأوقات');for(const k of Object.keys(data.clock))data.clock[k]=$('#'+k).value;await persist();close();return render()}
+}
+document.addEventListener('click',async e=>{const el=e.target.closest('[data-a]');if(!el||el.disabled)return;el.disabled=true;try{await dispatch(el)}catch(err){msg(err)}finally{el.disabled=false}});
+function inPageAlarm(){
+ if(data.demo||document.hidden||$('#dialog').open)return;
+ const n=Date.now(),d=today(),rows=D.doses(data.plan,D.add(d,-1),d);
+ const due=rows.filter(r=>{const at=D.alertAt(r,data.plan.events[r.key],data.role,data.plan),k=r.key+'@'+at;return at<=n&&n-at<90000&&!alarmSeen.has(k)});
+ if(!due.length)return;for(const r of due)alarmSeen.add(r.key+'@'+D.alertAt(r,data.plan.events[r.key],data.role,data.plan));
+ navigator.vibrate?.([180,100,180]);modal(data.role==='care'?'تنبيه للمتابعة':'حان موعد الجرعة',due.map(r=>item(r)).join(''));
+}
+window.dawaiResume=async()=>{if(!ready)return;await sync();await refreshAlarms();if(!$('#dialog').open)render()};
+(async()=>{
+ try{
+  let raw;if(native){raw=await bridge('load');notifOK=await bridge('permitted')}else{db=await openDB();raw=await idb('readonly',s=>s.get('state'))}
+  data=raw?JSON.parse(raw):fresh();ready=true;render();
+  if(!native&&/^https?:$/.test(location.protocol)&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  await sync();await refreshAlarms();
+  setInterval(()=>{if(!document.hidden){if(!$('#dialog').open)render();inPageAlarm()}},12000);
+  setInterval(()=>{if(!document.hidden)sync().catch(msg)},20000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)window.dawaiResume().catch(msg)});
+  window.addEventListener('online',()=>sync().catch(msg));
+ }catch(e){if(!data)$('#main').textContent='تعذر فتح التخزين المحلي. افتح الملف في متصفح عادي يسمح بحفظ البيانات.';msg(e)}
+})();
+
+// Search is explicit. Typing and reading a photographed package use only local data.
+const Market=Literature,marketIndex=CATALOG_INDEX;
+let entry=null;
+const sourceLabel=r=>Market.labels[r.market]||'مصدر الدواء';
+const queryText=()=>$('#name')?.value.trim()||'';
+function quickEntry(m){
+ return '<div class="quick-entry"><h3>كيف تريد إضافة الدواء؟</h3><div class="quick-grid">'+
+ btn('<span class="quick-symbol">📷</span><strong>تصوير العبوة</strong><small>قراءة الاسم والتركيز</small>','quickCamera','quick-option primary')+
+ btn('<span class="quick-symbol">▥</span><strong>مسح الباركود</strong><small>مطابقة منتج محفوظ</small>','quickBarcode','quick-option')+
+ btn('<span class="quick-symbol">⌕</span><strong>البحث بالاسم</strong><small>كتابة أو اختيار</small>','quickSearch','quick-option')+
+ '</div><div id="barcodeBox" '+(m?.barcode?'':'hidden')+'>'+field('الباركود',inp('barcode',m?.barcode||'','inputmode="numeric" maxlength="14" placeholder="أدخل الأرقام أو صوّر الباركود" dir="ltr"'))+'<div class="actions">'+btn('تصوير الباركود','barcodeCamera')+btn('اختيار صورة باركود','barcodeGallery')+btn('مطابقة الرمز','barcodeLookup','primary')+'</div><div id="barcodeStatus" role="status"></div></div></div>';
+}
+function gtin(raw){
+ let text=digits(String(raw||'').trim()).replace(/\s/g,'');
+ const gs=text.match(/^(?:\]d2|\]C1)?(?:\(01\)|01)(\d{14})(?:\D|\d|$)/);
+ if(gs&&text.length>14)text=gs[1];
+ if(!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(text))return '';
+ const body=text.slice(0,-1);let sum=0;
+ for(let i=body.length-1,j=0;i>=0;i--,j++)sum+=Number(body[i])*(j%2?1:3);
+ return (10-sum%10)%10===Number(text.slice(-1))?text.padStart(14,'0'):'';
+}
+function lookupBarcode(e){
+ const code=gtin($('#barcode').value);
+ const status=$('#barcodeStatus');e.barcodeMatch=null;
+ if(!code){status.textContent='الرمز غير مكتمل أو غير صحيح. راجع الأرقام على العبوة.';return;}
+ $('#barcode').value=code;
+ const rows=data.plan.meds.filter(m=>m.barcode&&gtin(m.barcode)===code&&m.id!==editing?.id);
+ const unique=new Map(rows.map(m=>[m.name+'|'+m.strength,m]));
+ if(unique.size===1){
+  const m=unique.values().next().value;e.barcodeMatch=m;
+  status.innerHTML='<div class="barcode-match">'+(m.photo?'<img src="'+esc(m.photo)+'" alt="صورة العبوة المحفوظة">':'')+'<div><strong>'+esc(m.name)+'</strong><p>'+esc(m.strength||'التركيز غير مسجل')+'</p>'+btn('استخدام بيانات العبوة','barcodeUse')+'</div></div>';
+ }else status.textContent=unique.size>1?'هناك أكثر من بطاقة لهذا الرمز. راجع العبوة وأدخل الاسم والتركيز يدوياً.':'لا توجد مطابقة موثقة للرمز في بياناتك المحفوظة. صوّر واجهة العبوة أو ابحث بالاسم، ثم احفظ الرمز لسهولة التعرف عليه لاحقاً.';
+}
+async function readBarcode(e,file){
+ const ticket=++e.barcodeSerial;
+ $('#barcodeBox').hidden=false;$('#barcodeStatus').textContent='جارٍ قراءة الباركود…';
+ const url=URL.createObjectURL(file);
+ try{
+  let value='';
+  if(typeof BarcodeDetector==='function'){
+   try{const bitmap=await createImageBitmap(file);try{const rows=await new BarcodeDetector().detect(bitmap);value=rows.find(r=>gtin(r.rawValue))?.rawValue||''}finally{bitmap.close()}}catch{}
+  }
+  if(!value){const reader=new ZXing.BrowserMultiFormatReader();try{const result=await reader.decodeFromImageUrl(url);value=result.getText()}finally{reader.reset()}}
+  const code=gtin(value);
+  if(!active(e)||e.barcodeSerial!==ticket)return;
+  if(!code)throw Error('رمز غير مدعوم');
+  $('#barcode').value=code;lookupBarcode(e);
+ }catch{if(active(e)&&e.barcodeSerial===ticket)$('#barcodeStatus').textContent='تعذر قراءة باركود المنتج. جرّب التقاط صورة واضحة للرمز أو أدخل أرقامه يدوياً.'}
+ finally{URL.revokeObjectURL(url)}
+}
+function useBarcode(e){
+ const m=e.barcodeMatch;if(!m||gtin($('#barcode').value)!==gtin(m.barcode))return;
+ if((queryText()||$('#strength').value||photoDraft)&&!window.confirm('هل تريد استخدام اسم وتركيز وصورة البطاقة المطابقة للباركود؟'))return;
+ e.serial++;e.photoSerial++;e.source=m.literature||null;e.photoSource=m.photoSource||null;e.chosen=null;e.pics=[];e.text=[];e.strengths=[];e.reading=false;e.ocrMessage='';e.original=null;
+ e.input.value=m.name;$('#strength').value=m.strength||'';photoDraft=m.photo||'';e.appliedName=m.name;e.autoName='';e.autoStrength='';
+ $('#phstate').textContent=photoDraft?'صورة محفوظة':'دون صورة';$('#found').innerHTML='<small>تم اختيار بطاقة مطابقة · راجع الاسم والتركيز على العبوة.</small>';drawPhoto(e);
+}
+
+function controls(){
+ return '<div class="camera-entry">'+btn(glyph('<rect x="5" y="13" width="38" height="28" rx="6"/><path d="M15 13l4-7h10l4 7"/><circle cx="24" cy="27" r="9"/>')+'<strong>صوّر علبة الدواء</strong><small>اجعل الكتابة واضحة</small>','quickCamera','primary camera-main')+'</div><div id="package-panel" aria-live="polite"></div>'+field('اسم الدواء (تأكد من قراءته)',inp('name',editing?.name,'required maxlength="100" autocomplete="off" placeholder="يظهر بعد التصوير، ويمكن تصحيحه"'))+'<div id="found" hidden></div><input id="barcode" type="hidden" value="'+esc(editing?.barcode||'')+'"><div id="barcodeStatus" hidden></div>';
+}
+function active(e){return e===entry&&$('#dialog').open&&!!$('#medform')&&$('#name')===e.input}
+function initEntry(m){
+ const e=entry={input:$('#name'),attachSerial:0,barcodeSerial:0,barcodeMatch:null,rows:[],limit:6,serial:0,source:m?.literature||null,photoSource:m?.photoSource||null,chosen:null,pics:[],busy:false,reading:false,photoSerial:0,helper:'',text:[]};
+ e.input.oninput=()=>{if(e.photoSource&&e.input.value.trim()!==(e.appliedName||m?.name)){photoDraft='';e.photoSource=null;e.photoSerial++;e.text=[];e.reading=false;e.ocrMessage='';$('#phstate').textContent='اختر صورة أو التقطها بالهاتف'}e.serial++;e.chosen=null;e.source=null;e.rows=[];e.helper='';showMatches(e);drawPhoto(e)};
+ $('#barcode').oninput=()=>{e.barcodeSerial++;e.barcodeMatch=null;$('#barcodeStatus').textContent=''};
+ e.input.onkeydown=ev=>{if(ev.key==='Enter')ev.preventDefault()};
+
+ showMatches(e);drawPhoto(e);
+}
+function showMatches(e){
+ if(!active(e))return;
+ const q=queryText();if(q.length<2){$('#found').innerHTML='<small>أدخل حرفين على الأقل، أو صوّر العبوة دون إنترنت.</small>';return}
+ const local=Market.match(marketIndex,q);
+ const rows=Market.merge(local,e.rows);
+ e.shown=rows.slice(0,e.limit);
+ let h='<p class="tip">'+esc(e.helper||(rows.length?'اقتراحات من الفهرس المحفوظ. اضغط البحث لتحديث النتائج من المصدر.':'لم يظهر تطابق في الفهرس المحفوظ. يمكنك البحث عبر الإنترنت.'))+'</p>';
+ h+=e.shown.map((r,i)=>'<button type="button" class="foundrow" data-a="result" data-i="'+i+'">'+(r.sample?'<img class="result-thumb" src="'+esc(r.sample)+'" alt="صورة من المصدر">':'')+'<div><strong>'+esc(r.name)+'</strong><small>'+esc(sourceLabel(r))+'</small></div></button>').join('');
+ if(rows.length>e.limit)h+=btn('عرض المزيد ('+rows.length+')','moreResults','link');
+ $('#found').innerHTML=h;
+}
+async function publicRead(url,image=false){
+ if(!Market.allowed(url))throw Error('المصدر غير مدعوم.');
+ if(native){let v=await bridge('catalogRead',{url,image});return image?(await fetch(v)).blob():v}
+ const file=true,target=file?url:location.origin+'/catalog?url='+encodeURIComponent(url);
+ const response=await fetch(target,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15500)});
+ if(!response.ok)throw Error('تعذر تحميل المصدر');
+ if(image&&!/^image\/(jpeg|png|webp)/i.test(response.headers.get('content-type')||''))throw Error('الصورة غير متاحة.');
+ return image?response.blob():response.text();
+}
+async function liveSearch(e){
+ const q=queryText();if(q.length<2){toast('أدخل حرفين على الأقل');e.input.focus();return}
+ const request=++e.serial;e.chosen=null;e.helper='جارٍ البحث في مصادر الأدوية…';e.rows=[];showMatches(e);drawPhoto(e);
+ const sources=['sy','sa','us'];
+ let failed=0,finished=0;
+ await Promise.all(sources.map(async market=>{
+  try{let rows=await Market.search(market,q,publicRead);if(!active(e)||request!==e.serial)return;e.rows=Market.merge(e.rows,rows)}
+  catch{failed++}
+  finally{if(active(e)&&request===e.serial){finished++;e.helper=finished<sources.length?'جارٍ استكمال المصادر…':failed?(location.protocol==='file'?'تُعرض النتائج المتاحة. للبحث الحي الكامل شغّل Dawai.exe من الحزمة أو استخدم تطبيق الهاتف.':'تعذر الاتصال ببعض المصادر. تظهر نتائج الفهرس وأي نتائج وصلت.'):(e.rows.length?'اكتمل البحث. اختر المستحضر المطابق لعبوتك.':'لم يرد تطابق مباشر. تظهر أدناه أي اقتراحات محفوظة.');showMatches(e)}}
+ }));
+}
+function credit(row){return {name:row.name,market:row.market,page:row.page}}
+function sourceAnchor(s){return s&&Market.allowed(s.page)?'<a href="'+esc(s.page)+'" target="_blank" rel="noopener noreferrer" data-source-link>'+esc(sourceLabel(s))+' · صفحة المستحضر</a>':''}
+function drawPhoto(e){
+ if(!active(e))return;const r=e.chosen;
+ let html=photoDraft?'<div class="attached"><img alt="الصورة المرفقة بالبطاقة" src="'+esc(photoDraft)+'"><div><b>صورة العبوة المرفقة</b><p>'+ (e.photoSource?sourceAnchor(e.photoSource):'من جهازك')+'</p>'+btn('قراءة الكتابة على العبوة','readPhoto','link')+'</div></div>':'';
+ if(e.reading)html+='<p role="status">جارٍ قراءة النص على الجهاز…</p>';
+ if(e.text.length)html+='<p class="tip">نص مقترح من الصورة. اختر السطر المطابق للاسم وعدّله عند الحاجة.</p><div class="actions">'+e.text.map((v,i)=>btn(esc(v),'ocrLine','','data-i="'+i+'"')).join('')+'</div>';
+ if(e.strengths?.length>1)html+='<p>ظهرت قراءات متعددة. راجع العبوة، وأدخل التركيز كاملاً إذا احتوى المستحضر على أكثر من مادة.</p><div class="actions">'+e.strengths.map((v,i)=>btn(esc(v.value),'ocrStrength','','data-i="'+i+'"')).join('')+'</div>';
+ if(e.ocrMessage)html+='<p class="tip">'+esc(e.ocrMessage)+'</p>';
+ if(r){
+ html+='<section class="productchoice"><small>'+esc(sourceLabel(r))+'</small><h3>'+esc(r.name)+'</h3>'+sourceAnchor(r)+'<p>'+esc(e.detailMsg||'طابق اسم العبوة وتركيزها وشكلها قبل اعتماد الصورة.')+'</p>';
+ html+='<div class="photogrid">'+e.pics.map((v,i)=>'<div><img src="'+esc(v.sample||v.url)+'" alt="معاينة من المصدر '+(i+1)+'" loading="lazy" referrerpolicy="no-referrer">'+btn('اعتماد هذه الصورة','usePhoto','primary','data-i="'+i+'"')+'</div>').join('')+'</div>'+btn('استخدام الاسم فقط','useName','link')+'</section>';
+ }
+ if(photoDraft||$('#strength').value)html+='<div class="reading-summary"><b>قراءة التركيز: '+esc($('#strength').value||'لم يتم التعرف عليه')+'</b>'+btn('تصحيح القراءة','correctStrength','link')+'</div>';
+ $('#package-panel').innerHTML=html;
+}
+async function chooseResult(e,row){
+ const n=++e.serial;e.chosen=row;e.pics=[];e.detailMsg='جارٍ البحث عن صور هذا المستحضر…';drawPhoto(e);
+ let urls=row.images||[],problem=false;
+ try{urls=await Market.images(row,publicRead)}catch{problem=true}
+ if(!active(e)||n!==e.serial)return;
+ if(row.sample&&!urls.length)urls=row.images||[];
+ e.pics=[...new Set(urls)].filter(Market.allowed).slice(0,18).map(url=>({url,sample:row.images?.[0]===url?row.sample:null}));
+ e.detailMsg=e.pics.length?(row.market==='us'?'اختر صورة العبوة أو ملصقها من صور النشرة.':'طابق اسم العبوة وتركيزها وشكلها قبل اعتماد الصورة.'):(problem?'تعذر تحميل الصور. استخدم كاميرا الجهاز أو افتح صفحة المصدر.':'لا توجد صورة متاحة لهذا المستحضر. يمكنك تصوير عبوتك.');
+ drawPhoto(e);$('#package-panel').scrollIntoView?.({block:'nearest'});
+}
+function useName(e){const r=e.chosen;e.input.value=r.name.length>100?(r.name.split(' (')[0]||r.name).slice(0,100):r.name;e.appliedName=e.input.value;if(e.autoStrength&&$('#strength').value===e.autoStrength)$('#strength').value='';e.autoStrength='';const strengths=packageFields([{text:r.name,conf:100,height:0}]).strengths;if(!$('#strength').value&&strengths.length===1){$('#strength').value=strengths[0].value;e.autoStrength=strengths[0].value;}e.source=credit(r);e.chosen=null;e.pics=[];e.serial++;$('#found').innerHTML='<small>تم اختيار الاسم · '+sourceAnchor(e.source)+'</small>';drawPhoto(e)}
+async function usePhoto(e,i){
+ const r=e.chosen,v=e.pics[i],n=e.serial;
+ let raw;try{if(v.sample){raw=v.sample}else{raw=await compress(await publicRead(v.url,true))}}
+ catch{if(active(e)&&e.serial===n){e.detailMsg='تعذر تنزيل الصورة. افتح المصدر أو شغّل البحث من الحزمة الكاملة، أو صوّر العبوة.';drawPhoto(e)}return}
+ if(!active(e)||e.serial!==n||e.chosen!==r)return;
+ e.photoSerial++;e.text=[];e.original=null;e.strengths=[];e.ocrMessage='';e.reading=false;photoDraft=raw;e.photoSource={...credit(r),image:v.url};useName(e);$('#phstate').textContent='صورة المصدر جاهزة للحفظ';
+}
+async function fromFile(file,read=false){
+ const e=entry,n=++e.photoSerial;e.reading=false;e.text=[];e.strengths=[];e.original=null;e.ocrMessage='';const result=await compress(file);
+ if(!active(e)||n!==e.photoSerial)return;
+ if(e.autoName&&e.input.value===e.autoName)e.input.value='';if(e.autoStrength&&$('#strength').value===e.autoStrength)$('#strength').value='';e.autoName='';e.autoStrength='';
+ photoDraft=result;e.photoSource=null;e.chosen=null;e.serial++;$('#phstate').textContent='الصورة جاهزة للحفظ';drawPhoto(e);
+ e.original=file;if(read)await readPackage(e)
+}
+function digits(text){return text.replace(/[٠-٩۰-۹]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)>=0?'٠١٢٣٤٥٦٧٨٩'.indexOf(c):'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)));}
+function packageFields(rows){
+ const numeric='[0-9]+(?:[.,٫][0-9]+)?';
+ const mass='(?:ميكروغرام|ميكروجرام|مكغ|مكج|ملليغرام|ميليغرام|مليغرام|مليجرام|مجم|ملجم|ملغ|مغ|غرام|جرام|غ|غم|mcg|µg|μg|mg|g|IU|وحدة دولية|[%٪])';
+ const volume='(?:ملليلتر|مليلتر|ملليتر|ميليلتر|ملل|مل|ml|l|لتر)';
+ const doseRx=new RegExp(numeric+'\\s*'+mass+'(?![a-zA-Z\\u0621-\\u064A])(?:\\s*(?:/|لكل|per)\\s*(?:'+numeric+'\\s*)?'+volume+')?','giu');
+ const cleaned=t=>digits(t.normalize('NFKC')).replace(/[\u064B-\u065F\u0640\u200E\u200F]/g,'').trim();
+ const nonName=/(?:للأطفال|للاطفال|للبالغين|للاستعمال|للاستخدام|الشركة|صناعة|إنتاج|صنع|يحفظ|يحوي|يحتوي|التركيب|الصيدلان|الصناعات|تاريخ|الجرعة|تعليمات|عبوة|عن طريق|شراب|محلول|أقراص|اقراص|مضغوطات|مغلف[ةه]|كبسول|قطرات|دوائية|مختبرات|صلاحي|tablets?|capsules?|oral|laborator|manufactur|syrup|suspension|batch|expiry)/iu;
+ const names=[],strengths=[];
+ for(const row of rows){
+  let line=cleaned(row.text);
+  if(!line||line.length>110)continue;
+  const hits=Array.from(line.matchAll(doseRx),m=>m[0].trim());
+  if(/\d\s*[/+]\s*\d/.test(line)&&hits.length===1&&!hits[0].includes('/'))hits.length=0;
+  if(hits.length&&row.conf>=45&&hits.every(v=>parseFloat(v.replace(/[٫,]/g,'.'))>0)){
+   // A combination or a choice of strengths on the pack needs manual review.
+   for(const v of hits)if(!strengths.some(s=>s.value===v))strengths.push({value:v,conf:row.conf});
+  }
+  let name=line.replace(doseRx,' ').replace(/[®™|:()[\]•]/g,' ').replace(/^[\s\-–]+|[\s\-–]+$/g,'').replace(/\s+/g,' ').trim();
+  if(/^(?:مل|ملغ|مغ|غ|غم|مجم|ملجم|مكغ|جرام|غرام|وحدة|ملليلتر|ml|iu|mcg|mg|gm?)$/iu.test(name))continue;
+  if(!name||name.length>64||nonName.test(name)||!/\p{L}{2}/u.test(name)||/^\d|[/٪%]|\b(?:mg|ml|mcg)\b/i.test(name)||(!hits.length&&/\d/.test(name))||name.split(' ').length>5)continue;
+  const ar=/[\u0621-\u064A]/.test(name);
+  const known=marketIndex.some(p=>cleaned(p.name).toLowerCase()===name.toLowerCase());
+  names.push({value:name,conf:row.conf,score:row.conf/4+Math.min(48,row.height*.35)+(ar?26:0)+(known?28:0),known});
+ }
+ names.sort((a,b)=>b.score-a.score);
+ const unique=names.filter((n,i)=>names.findIndex(v=>v.value===n.value)===i);
+ return {names:unique,strengths};
+}
+const glyphMasks=[[0,0.79,"DwP8f+eecP8P8P8P8P8P8P8P8PcPeef+P8Dw"],[0,0.67,"DwP8ceYGYG4HwHwHwDwDwHwH4HYGYGceP8Dw"],[0,0.67,"DwP8f+cOcP8P8P8H8H8H8H8P8PcOcOf+P8Dw"],[0,0.67,"DwP8cOYGYH4DwDwDwDwDwDwD4DYGYGcOP8Dw"],[0,0.68,"DwP8f+eecO8P8P8P8P8P8P8P8PcOeef+P8Dw"],[0,0.65,"DwP8cMYGYGwHwDwDwDwDwDwDwHYGYGcMP8Dw"],[1,0.72,"Pw/w/w7wDwDwDwDwDwDwDwDwDwDwDw//////"],[1,0.61,"Hg/g5gBgBgBgBgBgBgBgBgBgBgBgBgBg////"],[1,0.67,"DwPw/w9wxwhwBwBwBwBwBwBwBwBwBw//////"],[1,0.64,"DgHgdgZgBgBgBgBgBgBgBgBgBgBgBgBg////"],[1,0.5,"AfB/D/P//fefIfAfAfAfAfAfAfAfAfAfAfAf"],[1,0.37,"APB/H/fPYPAPAPAPAPAPAPAPAPAPAPAPAPAP"],[2,0.71,"Pw/8/+w/gfAPAPAeA+B8D4HwPgfA+A//////"],[2,0.63,"Pw/84OAHAHAHAHAGAMAcA4BwDAHAOAcA////"],[2,0.68,"H4P8f+cP8PAPAPAeA+B8D4HgPAeAcA//////"],[2,0.66,"H4P8cO4GwHAGAGAOAMA4BwDgHAOAcAYA////"],[2,0.69,"H4f8/+eeIPAOAOAeAeA8B4DwHgPAeA//////"],[2,0.66,"Hwf84eQOAGAGAGAMAcAYAwBgDAGAcAYA////"],[2,0.66,"Hwf8YOQGAGAGAGAMAcAYAwBgDAGAcAYA////"],[3,0.73,"f4f8f+QeAeAeAeH8H4H+A+APAPAPwf/+/8fw"],[3,0.65,"Pwf8QOAGAGAGAOH8HwAeAOAHAHAHAHwO/8fw"],[3,0.7,"H4P+f+cO8OAOAOD8D4D8AeAPAH8P8Pf+P8H4"],[3,0.67,"D4f8cOYGAGAGAGAcDwD8AGAHADwD4HcGP8H4"],[3,0.68,"H4/+f+YeAOAOAeH8HwH8AeAPAPAPgf/+/8fw"],[3,0.63,"H4/8YOAGAGAGAOAcHwH8AGADADADAHgO/8fw"],[4,0.84,"B8B8D8D8H8G8O8M8c84848//////A8A8A8A8"],[4,0.74,"AcA8B8B8DcHcGcMcMcYcYcwc////AcAcAcAc"],[4,0.78,"A8A8B8B8D8HcHcOcMcccYc4c//////AcAcAc"],[4,0.72,"AcAcA8BsBsDMHMGMMMMMYMwM////AMAMAMAM"],[4,0.77,"AcA8B8B8D8DcHcGcOcMcYc//////AcAcAcAc"],[4,0.73,"AcAcA8BsBsDMCMGMMMMMYMwM////AMAMAMAM"],[5,0.76,"f+f+f+cAcAcAf4f8f+QeAPAPAPgf4e/+/8Hw"],[5,0.65,"f+f+YAYAYAYAfwf8QeAGAHADADAHAHwe/8fw"],[5,0.69,"f+f+f+cAcAcAd4f+f+8PAPAPAP8P8Pf+f8Hw"],[5,0.66,"f+f+YAYAYAYAZw/8+eAHADADADADwH4OP8H4"],[5,0.66,"f+f+f+cAcAcAdwf8/+Y/APAPAPAPwe/+/8fw"],[5,0.62,"f+f+YAYAYAYAYAf4f+AHAHAHADAHAHgO/8fw"],[5,0.66,"f+f+f+cAcAcAfwf8/+Y/APAPAPAPwe/+/8fw"],[5,0.62,"f+f+YAYAYAYAYAf4f+AGAHAHADAHAHgO/8fw"],[6,0.78,"B8H+P+fCeA8A94/+/++P8P8P8PcPePf+P8D4"],[6,0.67,"B8H+OCcAYA4A5w38+e4H4H4D4DYHYHeOP8D4"],[6,0.68,"D4P8f+eOcA8A8A78/++e8P8P8PcPcOf+P8D4"],[6,0.65,"D4P8MGYGYA4Axw388O4H4DwD4DYDYHMOP8D4"],[6,0.69,"B+H+P+fAcAcA547+/++P8P8H8H8Peff+P+D4"],[6,0.63,"B8H8OAcAYAYAwAz43e4GwDwDwDwDYHcOP8D4"],[7,0.75,"////////AeAeA8A8B8B4B4DwDwDwHgHgPAPA"],[7,0.64,"////AGAGAOAMAcAcA4A4AwBwBgDgDADAHAHA"],[7,0.67,"//////APAOAcA8A4B4BwDwDgHgHgHAHAPAPA"],[7,0.67,"////AGAGAMAcAYAwAwBwBgBgDADADADAHAHA"],[7,0.72,"//////APAOAeAeA8A8A4B4BwDwDwDgHgHAPA"],[7,0.67,"////AHAGAOAMAcAYAYAwAwBgBgDgDAHAGAOA"],[8,0.76,"H4f+f++f8P8OeeP8H4f+8e8P8P8P8ff+f+H4"],[8,0.67,"H4f8cO4G4GYGYGP8H4eeYG4HwHwH4HcOf+H4"],[8,0.68,"H4f+ee8O8P8OcOP8H4f+8P8P8P8P8Peef+H4"],[8,0.65,"H4P8YG4G4H4GYGOcH4P8YGwDwDwDwHYGP8H4"],[8,0.69,"H4f+f+cOcOcOeeP8H4P8e+8P4H4H8Pf+f+H4"],[8,0.65,"H4f8cOYGYGYGcMOcDwP8cO4HwDwDwDYGf+H4"],[8,0.69,"H4f+f+cOcOcOeeP8H4P8e+8O4H4H8Pf+f+H4"],[8,0.65,"H4f8cOYGYGYGcMPcDwP8cOYGwDwDwDYGf+H4"],[9,0.78,"HwP8f++e8P8P8P8P+ff/f/HvAPAeQ+f8f4Hg"],[9,0.68,"HwP8cMYG4G4G4H4HYPefP/DnAGAGAOQcf4Pg"],[9,0.68,"Hwf8f+8e8O8P8P8P8ff/P/DPAOMOcef8P4Hw"],[9,0.65,"HwP8cO4GwGwDwDwH4HcPP7DDAHAG4OYMP4Hw"],[9,0.69,"Hwf8f++e8P4P4P8P8ff/f3HnAOAeA+f8f4fg"],[9,0.65,"Hwf8cM4GwGwDwDwHYHcbPzAHAGAGAMAcf4fg"],[9,0.69,"Hwf8f+8e8P4P4P8P+ff3P3HPAOAeA+f8f4fg"],[0,1.0,"//////////////////////////////////f/"],[0,0.82,"////////////////////////////////////"],[0,0.79,"////////////////////////////////////"],[0,0.69,"////////////////////////////////////"],[0,0.94,"DAHgHwPwP8f+f+f/f//+/+f+P8H8D4B4AwAQ"],[0,0.93,"DAHgHgHwP4P+f/f/f////+/+f8H8D4A4A4Aw"],[0,1.0,"BADADwDwH4H4P8f+f+f/f+P+H8D4D4DwBwAg"],[0,1.0,"BADgDgHwP4P4f8/+////f/P+H8H8D4BwBwAg"],[1,0.45,"/wfwf4P4P8H8H8H+D+D+D+D/D/D/D/B/B/B/"],[1,0.32,"/AfAPgHwDwD4D8B+A+A+A+A+A+A/A/A/A/A/"],[1,0.23,"////////////////////////////////////"],[1,0.14,"////////////////////////////////////"],[1,0.3,"PA/A/g/4f8P8P8H+D+B/A/A/A/A/A/AfAfAe"],[1,0.3,"OAfAfgP4H4H4D8B+A+AfAfAPAPAPAPAHAGAG"],[1,0.33,"Hw/wf4f4f4P8P8H8H+H+H+D+D+D+D/D/D/D/"],[1,0.25,"+A/AfgPwPwH4H4H4H4H8D8D8D8B+B+B+B+A/"],[2,0.92,"8P8PePf/f+f+O4OAPAPAPAPAPAPAPAPAPAPA"],[2,0.7,"4D4HcHeOP+P8OwOAGAGAGAGAGAGAHAHAHAHA"],[2,0.7,"//////8AeAeAOAPAPAPAHgHgHgDwDwB4B4B4"],[2,0.58,"////4AYAcAcAOAOAGAHAHADgDgDgBwBwA4A4"],[2,0.59,"IDcD8D8H/+f+P8P4PAHAHAHADgDADADADADA"],[2,0.54,"QD4D4D8Pf+f8PwPAHAHAHADADADADADADADA"],[2,0.7,"cG8H8Pf+f+f8fweAeAeAeAOAOAOAOAOAPAPA"],[2,0.59,"QD4DYHf+f8dwcAMAMAOAOAOAOAOAOAOAOAGA"],[3,0.92,"8z8ze3f/f/f+OEOAPAPAPAPAPAPAPAPAPAPA"],[3,0.75,"5jZjZzd3f/P+MAMAOAGAGAGAGAGAGAGAGAGA"],[3,0.82,"5393d3d3f+P+OAOAPAHAHAHgDgDgDwBwBwB4"],[3,0.74,"xj5jZjZnf+f+MAMAOAGAGAGAHADADADgBgBg"],[3,0.68,"YR8R8R87f/f/f+PgOAPAHAHAHAHADADADACA"],[3,0.67,"QT4T4TYff+fsPAOAGAGAGAGAGAGACACACACA"],[3,0.79,"IC5m93d3f/f/f+cAcAcAcAOAOAOAOAOAOAOA"],[3,0.74,"QCwzYzYjdzf+aMYAYAcAMAMAMAMAMAMAMAMA"],[4,0.71,"A8D8P8P8fAfAPgH4P4f4/A+A+A+B/Pf/P/H8"],[4,0.56,"AcB8H4PAOAOAPAHwHwfA8A4A4A4A8Bf/P/H8"],[4,0.61,"AMA8D+H8PgeAPAHwD4B4DwPgeA8A+B//P/D+"],[4,0.51,"AMA8HwPAeAcAPAHgDwA4DwHAOAcA4A8Af/H/"],[4,0.53,"AwDwHgfgeA4A8A/g/wfwHgHAGAMAPBP/H+D8"],[4,0.52,"AgDgPAeA4AwA8A/AfgDgDAGAEAMAMAP/P/D8"],[4,0.62,"BgDwPwfgeA8A8AfwfwHwPgeA8A8A/O//f/H8"],[4,0.59,"AgDwPAcA4AwAwA/gfgHgOAcA4AwAwA8Df/H8"],[5,0.75,"DwH4P8P8eeeeee+P8P8P8P8P+f+ff+f+P8D4"],[5,0.62,"DgHwP8OccMcOYO4G4HwHwHwH4H4H8Of+f8Hw"],[5,0.72,"DwH4P8OeeecOcOcP8P8P8P8P8P8Peff+P8H4"],[5,0.68,"DgH4OcMMcOYGYGYH4HwDwDwDwD4HYGcOP8H4"],[5,0.6,"B4D8H8P+P+efcPYH4HwDwDwH4H/+/+/8f4Pw"],[5,0.63,"B4D8H8P+MOYOYHQHwDwDgDgDwDwG8e/8f4Pw"],[5,0.84,"DwH4P8P+feee8P8P8P8P8P8P8P+ef+f+P8H4"],[5,0.77,"DwH4P8eOcOYH4H4DwDwDwDwD4D4HcOf+P8H4"],[6,0.85,"48/8/8/8A8A8AcAeAeAeAeAeAeAeAeAeAPAP"],[6,0.72,"48/8f8AMAMAMAMAMAMAMAOAOAGAGAGAHAHAH"],[6,0.62,"//////APAPAPAPAPAPAPAPAPAPAPAPAPAPAP"],[6,0.6,"////AHAHAHAHAHAHAHAHAHAHAHAHAHAHAHAH"],[6,0.64,"YIf8/8/8HsAcAcAcAcAcAcAcAOAOAPAHAGAE"],[6,0.62,"YE/8/8AMAMAMAMAMAMAMAMAMAMAOAGAHAHAC"],[6,0.71,"cE/8/8f+AeAeAeAeAeAOAOAOAOAOAPAPAPAP"],[6,0.61,"4E/8f8AMAMAMAOAOAOAGAGAGAGAGAHAHADAD"],[7,0.91,"8P8Oceeeece8O8P8P4P4H4H4HwHwHwDwDwDw"],[7,0.74,"wDYGYGcOMMOcOcGYHYH4H4DwDwDwDwBgBgBg"],[7,0.79,"4H8PcOcOcOeeecOcOcOcP4H4H4H4H4DwDwDw"],[7,0.7,"wDwDYHYGYGcOcMMMMMMcGYGYGYGYDwDwDwDg"],[7,0.8,"QA4G4H4H8OcOcMOMOcOYHYHYDQDwDwBgBgBA"],[7,0.74,"QCwD4D4GYGcGMMMMGIGIGYDQDQDQDwBwBgBA"],[7,0.85,"YG4H8PcOcOceOcOcOcP4H4H4HwHwDwDwDgDA"],[7,0.78,"QCwDYGYGYGIMMMMMOYGYGYGwHwDwDgDgBgBg"],[8,0.92,"DwDwDwDwD4H4H4H4H4P8P8P8OceeeeeO8P8P"],[8,0.74,"BgBgBgDwDwDwDwH4H4GYGYOcOMMMcOYGYGwD"],[8,0.79,"DwDwDwH4H4H4H4P4O8OcOcOceececOcO8P4P"],[8,0.72,"DgDwDwDwDwG4GYGYOYMMMMcMcOYOYGYG4GwH"],[8,0.78,"AgBgBgDwDwCwG4G4G8OcMcMecOYP4H4HQHAC"],[8,0.74,"BgBgDgDwCwCwGwGYEYMYMMIMYOYG4HwHwDAC"],[8,0.86,"BgBwDwDwDwH4H4H4GcOcOcOccOcOcO8P4HYG"],[8,0.76,"BgBgBwBwDwDQCQGYGYGMMMMMMMYGYGYCwDQC"],[9,0.85,"Hwf4f8/8888c8ef+f+H+AeAeAeAOAOAPAPAP"],[9,0.69,"HgPwf44c4c4M4Mf8P8D8AOAOAOAGAGAHAHAH"],[9,0.69,"Hwf8f+8e8e8P8P8P//f/P/APAPAPAPAPAPAP"],[9,0.6,"HwP8cO4GwHwHwD4DcDf/H/ADADADADADADAD"],[9,0.57,"HgPwf4/4w4w4/4/4f4P8AcAcAcAeAfAPAOAE"],[9,0.55,"Hgfwfww4gYwY/4f4H4AYAMAMAMAOAOAHAHAG"],[9,0.7,"HwP4f8f88c8e8e/+f+f+H+AOAOAOAOAPAPAH"],[9,0.58,"Hwf4c44cwMwM4M/+f+AOAOAOAGAGAGAGAHAH"]].map(([digit,ratio,bits])=>({digit,ratio,bits:atob(bits)}));
+// Re-read simple number/unit pairs separately when the OCR engine joined or dropped digits.
+function isolatedDigits(canvas,unitBox,line,side){
+ const h=line.y1-line.y0;
+ const left=Math.max(0,Math.floor(side>0?unitBox.x1+2:unitBox.x0-h*6));
+ const right=Math.min(canvas.width,Math.ceil(side>0?unitBox.x1+h*6:unitBox.x0-2));
+ const top=Math.max(0,line.y0-3),height=Math.min(canvas.height-top,h+6),width=right-left;
+ if(width<3||height<3)return '';
+ const pix=canvas.getContext('2d').getImageData(left,top,width,height).data;
+ const lum=(x,y)=>{const i=(y*width+x)*4;return (pix[i]+pix[i+1]*2+pix[i+2])/4};
+ const bg=lum(side>0?width-1:0,0);
+ const ink=(x,y)=>Math.abs(lum(x,y)-bg)>83;
+ const groups=[];let cur=null;
+ for(let x=0;x<width;x++){
+  let lo=height,hi=-1;for(let y=0;y<height;y++)if(ink(x,y)){lo=Math.min(lo,y);hi=y;}
+  if(hi<0){cur=null;continue;}
+  if(!cur){cur={l:x,r:x,t:lo,b:hi};groups.push(cur);}
+  cur.r=x;cur.t=Math.min(cur.t,lo);cur.b=Math.max(cur.b,hi);
+ }
+ const scan=side>0?groups:groups.slice().reverse(),word=[];let boundary=side>0?0:width;
+ for(const g of scan){
+  const gap=side>0?g.l-boundary:boundary-g.r;
+  if(gap>h*(word.length?.48:.85))break;
+  word.push(g);boundary=side>0?g.r:g.l;
+ }
+ if(!word.length||word.length>6)return '';
+ word.sort((a,b)=>a.l-b.l);
+ const result=[];
+ for(const g of word){
+  const gw=g.r-g.l+1,gh=g.b-g.t+1;if(gh<4||gw<2)return '';
+  const samples=[];for(let y=0;y<18;y++)for(let x=0;x<12;x++)samples.push(ink(g.l+Math.floor((x+.5)*gw/12),g.t+Math.floor((y+.5)*gh/18))?1:0);
+  const scores=Array(10).fill(Infinity);
+  for(const mask of glyphMasks){
+   const skew=Math.abs(Math.log(gw/gh/mask.ratio));if(skew>.65)continue;
+   let miss=0;for(let j=0;j<216;j++)miss+=samples[j]^((mask.bits.charCodeAt(j>>3)>>(7-(j%8)))&1);
+   scores[mask.digit]=Math.min(scores[mask.digit],miss/216+skew*.15);
+  }
+  const order=scores.map((score,digit)=>({score,digit})).sort((a,b)=>a.score-b.score);
+  if(order[0].score>.145||order[1].score-order[0].score<.031)return '';
+  result.push(order[0].digit);
+ }
+ if(!result[0])return '';
+ // A small dot near the baseline can be a decimal separator. Never turn it into zero.
+ if(word.some((g,i)=>result[i]===0&&g.b-g.t<.4*h&&g.t>.67*h))return '';
+ return result.join('');
+}
+async function checkPrintedStrength(w,canvas,rows){
+ const units=/^(?:ملغ|مغ|ملجم|مجم|ميكروغرام|مكغ|غرام|mg|g|mcg|µg|iu)$/iu;
+ const found=[],seen=new Set();
+ for(const row of rows){
+  const words=row.words||[];
+  if(words.length!==2)continue;
+  const num=words.find(x=>/[0-9٠-٩۰-۹]/.test(x.text)),unit=words.find(x=>x!==num);
+  if(!num||!unit||unit.text.length>10||/[./%,٫٪]/.test(num.text))continue;
+  const key=[unit.bbox.x0>>3,unit.bbox.y0>>3].join('/');if(seen.has(key))continue;seen.add(key);
+  const side=num.bbox.x0>unit.bbox.x0?1:-1;
+  const value=isolatedDigits(canvas,unit.bbox,row.bbox,side);if(!value)continue;
+  let label=unit.text.trim();if(!units.test(label)){
+   const box=unit.bbox,pad=5,x=Math.max(0,box.x0-pad),y=Math.max(0,box.y0-pad);
+   const out=await w.recognize(canvas,{rectangle:{left:x,top:y,width:Math.min(canvas.width-x,box.x1-x+pad),height:Math.min(canvas.height-y,box.y1-y+pad)}},{text:true});
+   label=out.data.text.replace(/[\u200e\u200f\u064b-\u065f]/g,'').trim();
+   if(out.data.confidence<60||!units.test(label))continue;
+  }
+  if(!found.some(v=>v.value===value+' '+label))found.push({value:value+' '+label,conf:90});
+ }
+ return found;
+}
+
+async function ocrImage(file){
+ const url=URL.createObjectURL(file);
+ try{
+  const im=new Image();im.src=url;await im.decode();
+  const scale=Math.min(2400/Math.max(im.width,im.height),2);
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));
+  const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);
+  return c;
+ }finally{URL.revokeObjectURL(url);}
+}
+
+async function readPackage(e){
+ if(!photoDraft||e.reading)return;const n=e.photoSerial;e.reading=true;e.text=[];e.ocrMessage='';drawPhoto(e);
+ let w,workerURL;const initialName=e.input.value,initialStrength=$('#strength').value;
+ try{
+  const b64bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  workerURL=URL.createObjectURL(new Blob([b64bytes(OCR_BUNDLE.core),'\n;',`const embedded=${JSON.stringify(OCR_BUNDLE.langs)};const originalFetch=self.fetch.bind(self);self.fetch=(resource,...args)=>{const u=String(resource);if(u.startsWith('https://ocr.invalid/')){const lang=u.split('/').pop().split('.')[0];if(!embedded[lang])return Promise.reject(Error('Unknown language'));return Promise.resolve(new Response(Uint8Array.from(atob(embedded[lang]),v=>v.charCodeAt(0))));}return originalFetch(resource,...args)};\n`,b64bytes(OCR_BUNDLE.worker)],{type:'application/javascript'}));
+  w=await Tesseract.createWorker('ara+eng',1,{workerPath:workerURL,workerBlobURL:false,langPath:'https://ocr.invalid',cacheMethod:'none',errorHandler:()=>{}});
+  const source=await ocrImage(e.original||await (await fetch(photoDraft)).blob());
+  async function scan(mode){
+   await w.setParameters({tessedit_pageseg_mode:mode});
+   const out=await w.recognize(source,{},{blocks:true,text:true});
+   const lines=out.data.blocks?.flatMap(b=>b.paragraphs.flatMap(p=>p.lines))||out.data.lines||[];
+   return lines.length?lines.map(l=>({text:l.text,conf:l.confidence??0,height:l.bbox.y1-l.bbox.y0,words:l.words,bbox:l.bbox})):out.data.text.split(/\r?\n/).map(text=>({text,conf:out.data.confidence||0,height:0}));
+  }
+  let rows=await scan('11'),parsed=packageFields(rows);const primary=parsed.strengths.map(v=>v.value);let repeated=[];
+  if(!active(e)||e.photoSerial!==n)return;
+  {
+   await w.reinitialize('ara');const extra=await scan('6');repeated=packageFields(extra).strengths.map(v=>v.value).filter(v=>primary.includes(v));rows=rows.concat(extra);parsed=packageFields(rows);
+  }
+  if(!active(e)||e.photoSerial!==n)return;
+  await w.setParameters({tessedit_pageseg_mode:'8'});
+  const checked=await checkPrintedStrength(w,source,rows);
+  if(!active(e)||e.photoSerial!==n)return;
+  if(checked.length){
+   const multi=parsed.strengths.some(v=>v.value.includes('/'))||parsed.strengths.length>1;
+   if(!multi)parsed.strengths=checked;
+  }
+  const top=parsed.names[0],other=parsed.names.find(x=>x!==top&&/[ء-ي]/.test(x.value)===/[ء-ي]/.test(top.value));
+  e.text=parsed.names.slice(0,8).map(v=>v.value);e.strengths=parsed.strengths;
+  const nameOK=top&&(top.known||top.conf>=75)&&(!other||top.score-other.score>5);
+  if(nameOK&&e.input.value===initialName&&(!initialName||initialName===e.autoName)){e.input.value=top.value;e.autoName=top.value;e.serial++;e.source=null;showMatches(e);}
+  const strength=parsed.strengths.length===1&&parsed.strengths[0];
+  if(strength&&(checked.some(v=>v.value===strength.value)||repeated.includes(strength.value))&&strength.conf>=60&&$('#strength').value===initialStrength&&(!initialStrength||initialStrength===e.autoStrength)){$('#strength').value=strength.value;e.autoStrength=strength.value;}
+  e.ocrMessage=(e.input.value?'راجع اسم الدواء على العبوة.':'اختر الاسم من النص المقروء أو اكتبه يدوياً.')+' '+($('#strength').value?'راجع التركيز قبل الحفظ.':'تعذّر تحديد تركيز واحد بثقة. أدخل التركيز المكتوب على العبوة.');
+ }catch{if(active(e)&&e.photoSerial===n)e.ocrMessage='تعذرت قراءة النص على هذا الجهاز. الصورة محفوظة في النموذج ويمكنك كتابة الاسم.'}
+ finally{if(w)await w.terminate();if(workerURL)URL.revokeObjectURL(workerURL);if(active(e)&&e.photoSerial===n){e.reading=false;drawPhoto(e)}}
+}
+function entryAction(a,el){
+ const e=entry;
+ if(a==='look')return liveSearch(e);
+ if(a==='result')return chooseResult(e,e.shown[Number(el.dataset.i)]);
+ if(a==='usePhoto')return usePhoto(e,Number(el.dataset.i));
+ if(a==='useName')return useName(e);
+ if(a==='readPhoto')return readPackage(e);
+ if(a==='moreResults'){e.limit+=10;return showMatches(e)}
+ if(a==='ocrLine'){e.input.value=e.text[Number(el.dataset.i)];e.input.oninput();e.input.focus();return}
+ if(a==='ocrStrength'){$('#strength').value=e.strengths[Number(el.dataset.i)].value;drawPhoto(e);return}
+}
+document.addEventListener('click',e=>{const link=e.target.closest('[data-source-link]');if(native&&link){e.preventDefault();bridge('source',{url:link.href}).catch(msg)}});
+
+</script></body></html>
