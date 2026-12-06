@@ -67,7 +67,7 @@ function render(){
  }else if(page==='meds'){
    html+='<div class="head"><h1>أدويتي</h1>'+(canEdit?'<div class="actions">'+btn('＋ إضافة دواء','add','primary')+'</div>':'')+'</div>';
    if(!active.length)html+='<div class="card empty-card"><span class="fallback">'+icon('pill')+'</span><h2>أدويتك في مكان واحد</h2><p>أضف الدواء الأول لتظهر هنا صورته ومواعيده.</p></div>';
-   for(const m of active){html+='<article class="card"><div class="row">'+pic(m)+'<div><h2>'+esc(m.name)+'</h2><p>'+esc([m.strength,m.form].filter(Boolean).join(' · '))+'</p></div></div><p>'+esc(m.why)+'</p>'+(m.literature?'<p>'+sourceAnchor(m.literature)+'</p>':'')+'<p>'+esc(m.note)+'</p><div class="schedule-strip">'+m.slots.map(s=>'<span class="schedule-chip"><b>'+esc(s.time)+'</b>'+esc(s.qty)+'</span>').join('')+'</div><p class="dim">'+m.days.map(d=>dayNames[d]).join('، ')+' | '+esc(m.start)+' — '+esc(m.end||'مستمر')+'</p><div class="actions">'+(canEdit?btn('تعديل','edit','','data-id="'+esc(m.id)+'"'):'')+(m.rx?btn('عرض الوصفة','rx','','data-id="'+esc(m.id)+'"'):'')+'</div></article>'}
+   for(const m of active){html+='<article class="card"><div class="row">'+pic(m)+'<div><h2>'+esc(m.name)+'</h2><p>'+esc([m.strength,m.form].filter(Boolean).join(' · '))+'</p></div></div><p>'+esc(m.why)+'</p>'+(m.literature?'<p>'+sourceAnchor(m.literature)+'</p>':'')+'<p>'+esc(m.note)+'</p><div class="schedule-strip">'+(m.timingPreset===7?'<span class="schedule-chip">عند اللزوم · '+esc(m.prnDose?.qty||'')+'</span>':'')+m.slots.map(s=>'<span class="schedule-chip"><b>'+esc(s.time)+'</b>'+esc(s.qty)+'</span>').join('')+'</div><p class="dim">'+m.days.map(d=>dayNames[d]).join('، ')+' | '+esc(m.start)+' — '+esc(m.end||'مستمر')+'</p><div class="actions">'+(canEdit?btn('تعديل','edit','','data-id="'+esc(m.id)+'"'):'')+(m.rx?btn('عرض الوصفة','rx','','data-id="'+esc(m.id)+'"'):'')+'</div></article>'}
  }else if(page==='log'){
    html+='<div class="head"><h1>سجل الجرعات</h1></div><div class="toolbar">'+btn('اليوم','period',span===1?'primary':'','data-n="1"')+btn('آخر ٧ أيام','period',span===7?'primary':'','data-n="7"')+'<select id="filter" aria-label="تصفية حسب الدواء"><option value="">جميع الأدوية</option>'+Array.from(new Map(data.plan.meds.map(m=>[m.id,m])).values()).map(m=>'<option value="'+esc(m.id)+'" '+(filter===m.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></div>';
    const list=D.doses(data.plan,D.add(today(),1-span),today()).filter(r=>(!filter||r.m.id===filter)&&r.at<=Date.now()).reverse();let prev='';
@@ -154,10 +154,45 @@ async function pickAttachment(source,requestedTarget){
  if(raw&&active(e))await applyAttachment(e,target,await (await fetch(raw)).blob());
 }
 
-const notes=['قبل الطعام','مع الطعام','بعد الطعام','قبل النوم','عند الاستيقاظ'];
-const noteGlyphs=["<g transform=\"translate(48 0) scale(-1 1)\"><circle cx=\"35\" cy=\"25\" r=\"10\"/><circle cx=\"35\" cy=\"25\" r=\"6\"/><path d=\"M35 19c2 2 4 3 4 5M23 16v18M21 16v7m4-7v7M21 23h4M46 16v18\"/></g><g transform=\"translate(31 0)\"><g transform=\"rotate(-40 8 25)\"><rect x=\"4\" y=\"15\" width=\"8\" height=\"20\" rx=\"4\" fill=\"currentColor\" fill-opacity=\".13\"/><path d=\"M4 25h8\"/></g></g><path d=\"M30 39H17m4-4-4 4 4 4\"/>", "<circle cx=\"23\" cy=\"22\" r=\"13\"/><circle cx=\"23\" cy=\"22\" r=\"9\"/><path d=\"M5 9v26M2 9v9q3 5 6 0V9M43 8v14h3V34\"/><g transform=\"rotate(-40 23 40)\"><rect x=\"19\" y=\"33\" width=\"8\" height=\"14\" rx=\"4\" fill=\"currentColor\" fill-opacity=\".13\"/><path d=\"M19 40h8\"/></g><path d=\"M33 37h8m-4-4v8\"/>", "<circle cx=\"35\" cy=\"25\" r=\"10\"/><circle cx=\"35\" cy=\"25\" r=\"6\"/><path d=\"M35 19c2 2 4 3 4 5M23 16v18M21 16v7m4-7v7M21 23h4M46 16v18\"/><g transform=\"rotate(-40 8 25)\"><rect x=\"4\" y=\"15\" width=\"8\" height=\"20\" rx=\"4\" fill=\"currentColor\" fill-opacity=\".13\"/><path d=\"M4 25h8\"/></g><path d=\"M30 39H17m4-4-4 4 4 4\"/>", "<path d=\"M36 3a8 8 0 1 0 8 11A7 7 0 0 1 36 3Z\"/><path d=\"M4 42V22m40 20V29H16M4 35h40M4 29h12v-4H7v4M16 29v-9h17q8 0 11 9M4 42h0\"/><g transform=\"rotate(-40 15 12)\"><rect x=\"12\" y=\"5\" width=\"6\" height=\"14\" rx=\"3\" fill=\"currentColor\" fill-opacity=\".13\"/><path d=\"M12 12h6\"/></g>", "<path d=\"M6 24h36M15 24a9 9 0 0 1 18 0M24 3v5M7 12l4 4m30-4-4 4M3 19l6 1m36-1-6 1\"/><path d=\"M5 40V29m38 11v-8H18M5 37h38M5 32h13v-4H8\"/><g transform=\"rotate(-40 36 41)\"><rect x=\"33\" y=\"35\" width=\"6\" height=\"12\" rx=\"3\" fill=\"currentColor\" fill-opacity=\".13\"/><path d=\"M33 41h6\"/></g>"];
+const timeLabels=['عند الاستيقاظ','الصباح','الظهر','المساء','قبل النوم','مرتين يومياً','كل 8 ساعات','عند اللزوم','كل 6 ساعات'];
+const mealLabels=['على معدة فارغة','قبل الطعام','مع الطعام','بعد الطعام'];
+function illustratedTiming(label,index,action,attrs){
+ const relabel=index===7||index===8;
+ const art='<span aria-hidden="true" class="timing-art art-'+index+'"></span>';
+ const caption=relabel?'<span class="time-caption">'+label+'<small lang="en">'+(index===7?'As needed':'Every 6 hours')+'</small></span>':'';
+ return btn(art+caption,action,'timing-card',attrs+' aria-label="'+label+'"');
+}
+function timingControls(){
+ return '<div class="timing-grid">'+timeLabels.map((label,i)=>{
+  const hours=i===6?8:i===8?6:0;
+  return illustratedTiming(label,i,hours?'interval':'timingPreset',(hours?'data-hours="'+hours+'"':'data-preset="'+i+'"')+' aria-pressed="false"');
+ }).join('')+'</div>';
+}
+function mealControls(note){
+ const parts=(note||'').split('، ');
+ return '<div class="timing-grid">'+mealLabels.map((label,i)=>illustratedTiming(label,i+9,'note','data-note="'+label+'" aria-pressed="'+parts.includes(label)+'"')).join('')+'</div>';
+}
+function markPreset(index){
+ $('#slots').dataset.preset=index==null?'':String(index);
+ all('[data-preset]').filter(el=>el.matches('button')).forEach(el=>el.setAttribute('aria-pressed',String(index!=null&&Number(el.dataset.preset)===index)));
+}
+function applyTimingPreset(index,restoring=false){
+ const prn=index===7,count=index===5?2:1,rows=all('.slot');
+ if(prn&&$('#approvedDate')){toast('اختر موعداً محدداً لتعديل جدول الجرعات.');return;}
+ if(!restoring&&rows.length>count&&!confirm('استبدال المواعيد الحالية بهذا الخيار؟'))return;
+ if(!restoring){
+  while(all('.slot').length>count)all('.slot').at(-1).remove();
+  while(all('.slot').length<count)$('#slots').insertAdjacentHTML('beforeend',slotHTML(undefined,$('#form').value));
+  const suggested=index===0?data.clock.wake:index===4?data.clock.sleep:'';
+  all('.st').forEach(el=>{el.value=prn?'00:00':suggested;});
+ }
+ setScheduleMode(null);
+ markPreset(index);
+ if(prn){const t=$('.st');t.required=false;t.closest('label').hidden=true;}
+ $('#intervalHelp').textContent=prn?'عند اللزوم حسب الوصفة، دون تنبيه دوري.':count===2?'حدّد وقت كل جرعة حسب الوصفة.':'راجع وقت الجرعة حسب الوصفة.';
+}
 function intervalControls(){
- return '<fieldset class="formpicker"><legend>تكرار الجرعات حسب الوصفة</legend>'+field('وقت البداية المعتمد','<input type="time" id="intervalStart">')+'<div class="checks">'+[2,4,6,8,12,24].map(h=>btn(h===2?'كل ساعتين':h===4?'كل 4 ساعات':'كل '+h+' ساعة','interval','','data-hours="'+h+'" aria-pressed="false"')).join('')+btn('مواعيد مخصصة','manualSchedule')+'</div><p class="tip" id="intervalHelp">اختر وقت البداية والفاصل الموصوف. راجع الكمية لكل موعد قبل الحفظ.</p></fieldset>';
+ return '<fieldset class="formpicker"><legend>تكرار الجرعات حسب الوصفة</legend>'+field('وقت البداية المعتمد','<input type="time" id="intervalStart">')+timingControls()+'<div class="checks">'+[2,4,12,24].map(h=>btn(h===2?'كل ساعتين':h===4?'كل 4 ساعات':'كل '+h+' ساعة','interval','','data-hours="'+h+'" aria-pressed="false"')).join('')+btn('مواعيد مخصصة','manualSchedule')+'</div><p class="tip" id="intervalHelp">اختر وقت البداية والفاصل الموصوف. راجع الكمية لكل موعد قبل الحفظ.</p></fieldset>';
 }
 function setIntervalSlots(hours){
  const times=D.intervalTimes($('#intervalStart').value,hours);
@@ -174,6 +209,7 @@ function setIntervalSlots(hours){
  setScheduleMode(hours);return true;
 }
 function setScheduleMode(hours){
+ markPreset(null);all('.st').forEach(el=>el.required=true);
  const start=$('#intervalStart'),slots=$('#slots');
  slots.dataset.hours=hours===null?'':String(hours);
  start.closest('label').hidden=hours===null&&!$('#approvedDate');
@@ -197,7 +233,7 @@ function lateNotice(r){
 }
 function medForm(m,afterDelay=false){
  editing=m;photoDraft=m?.photo||'';rxDraft=m?.rx||'';
- modal(m?'تعديل الدواء':'إضافة دواء','<form id="medform"><section class="form-section"><h3>'+icon('pill')+' بطاقة الدواء</h3>'+controls()+inp('strength',m?.strength,'type="hidden"')+formControls(m?.form)+photoControls()+'</section><section class="form-section"><h3>'+icon('today')+' مواعيد الجرعات</h3>'+intervalControls()+'<div id="slots">'+(m?.slots||[{time:'08:00',qty:''}]).map(v=>slotHTML(v,m?.form||'')).join('')+'</div><div class="actions">'+btn('＋ موعد آخر','slot')+btn('توقيت مرتبط بروتيني','anchor')+btn('تكرار نفس الجرعة','copyDose')+'</div><div id="routinebox"></div></section><section class="form-section"><h3>'+icon('log')+' تعليمات الدواء</h3>'+field('تعليمات التناول',inp('note',m?.note,'maxlength="500" placeholder="حسب الوصفة"'))+'<div class="checks">'+notes.map((t,i)=>btn('<span>'+t+'</span>'+glyph(noteGlyphs[i]),'note','note-picture','data-note="'+t+'" aria-pressed="'+(m?.note||'').split('، ').includes(t)+'"')).join('')+'</div></section><details class="advanced"><summary>تفاصيل إضافية (اختياري)</summary>'+field('سبب تناول الدواء',inp('why',m?.why,'maxlength="500" placeholder="حسب الوصفة"'))+'<div class="grid">'+field('تعليمات التأخر أو الجرعة المنسية (من النشرة أو الطبيب)', '<textarea id="lateNote" maxlength="500" placeholder="أدخل التعليمات الخاصة بهذا الدواء">'+esc(m?.lateNote||'')+'</textarea>')+'</div><section class="form-section"><h3>'+icon('today')+' مدة العلاج</h3><div class="grid">'+field('من تاريخ',inp('start',m?.start||today(),'type="date" required'))+field('إلى تاريخ (فارغ للمستمر)',inp('end',m?.end,'type="date"'))+'</div><b>أيام التكرار</b><div class="checks">'+dayNames.map((n,i)=>'<label><input type="checkbox" class="weekday" value="'+i+'" '+(!m||m.days.includes(i)?'checked':'')+'> '+n+'</label>').join('')+'</div><p class="tip">يبدأ الجدول من وقت الحفظ. تبقى الجرعات السابقة في السجل عند التعديل.</p></section></details><div class="savebar"><button class="primary full" type="submit">حفظ الدواء والمواعيد</button></div></form>');
+ modal(m?'تعديل الدواء':'إضافة دواء','<form id="medform"><section class="form-section"><h3>'+icon('pill')+' بطاقة الدواء</h3>'+controls()+inp('strength',m?.strength,'type="hidden"')+formControls(m?.form)+photoControls()+'</section><section class="form-section"><h3>'+icon('today')+' مواعيد الجرعات</h3>'+intervalControls()+'<div id="slots">'+(m?.timingPreset===7?[{...m.prnDose,time:'00:00'}]:(m?.slots||[{time:'08:00',qty:''}])).map(v=>slotHTML(v,m?.form||'')).join('')+'</div><div class="actions">'+btn('＋ موعد آخر','slot')+btn('توقيت مرتبط بروتيني','anchor')+btn('تكرار نفس الجرعة','copyDose')+'</div><div id="routinebox"></div></section><section class="form-section"><h3>'+icon('log')+' تعليمات الدواء</h3>'+field('تعليمات التناول',inp('note',m?.note,'maxlength="500" placeholder="حسب الوصفة"'))+mealControls(m?.note)+'</section><details class="advanced"><summary>تفاصيل إضافية (اختياري)</summary>'+field('سبب تناول الدواء',inp('why',m?.why,'maxlength="500" placeholder="حسب الوصفة"'))+'<div class="grid">'+field('تعليمات التأخر أو الجرعة المنسية (من النشرة أو الطبيب)', '<textarea id="lateNote" maxlength="500" placeholder="أدخل التعليمات الخاصة بهذا الدواء">'+esc(m?.lateNote||'')+'</textarea>')+'</div><section class="form-section"><h3>'+icon('today')+' مدة العلاج</h3><div class="grid">'+field('من تاريخ',inp('start',m?.start||today(),'type="date" required'))+field('إلى تاريخ (فارغ للمستمر)',inp('end',m?.end,'type="date"'))+'</div><b>أيام التكرار</b><div class="checks">'+dayNames.map((n,i)=>'<label><input type="checkbox" class="weekday" value="'+i+'" '+(!m||m.days.includes(i)?'checked':'')+'> '+n+'</label>').join('')+'</div><p class="tip">يبدأ الجدول من وقت الحفظ. تبقى الجرعات السابقة في السجل عند التعديل.</p></section></details><div class="savebar"><button class="primary full" type="submit">حفظ الدواء والمواعيد</button></div></form>');
  initEntry(m);
  $('#intervalStart').value=afterDelay?'':m?.slots?.[0]?.time||'08:00';
  if(afterDelay){
@@ -205,8 +241,9 @@ function medForm(m,afterDelay=false){
   $('#intervalHelp').insertAdjacentHTML('afterend','<label class="field"><span><input type="checkbox" id="approvedSchedule" required> راجعت تعليمات الجرعة المنسية وأؤكد المواعيد الجديدة.</span></label>');
  }
  const original=all('.st').map(el=>el.value),first=original[0];
- const regular=[2,4,6,8,12,24].find(h=>D.intervalTimes(first,h).join(',')===original.join(','));
+ const regular=first&&[2,4,6,8,12,24].find(h=>D.intervalTimes(first,h).join(',')===original.join(','));
  setScheduleMode(afterDelay?null:(regular??null));
+ if(Number.isInteger(m?.timingPreset)&&!afterDelay)applyTimingPreset(m.timingPreset,true);
  $('#intervalStart').onchange=()=>{
   const hours=Number($('#slots').dataset.hours),start=$('#intervalStart');
   if(!hours||!start.value)return;
@@ -222,8 +259,10 @@ function medForm(m,afterDelay=false){
  };
  $('#medform').onsubmit=async ev=>{ev.preventDefault();const button=ev.submitter;button.disabled=true;
  try{const m={id:editing?.id||uid(),name:$('#name').value.trim(),barcode:gtin($('#barcode').value),strength:$('#strength').value.trim(),form:$('#form').value.trim(),why:$('#why').value.trim(),note:$('#note').value.trim(),lateNote:$('#lateNote').value.trim(),photo:photoDraft,rx:rxDraft,literature:entry.source,photoSource:entry.photoSource,start:$('#start').value,end:$('#end').value,days:all('.weekday:checked').map(e=>+e.value),slots:all('.slot').map(readSlot)};
+ const preset=$('#slots').dataset.preset;
+ if(preset!==''&&preset!==undefined){m.timingPreset=Number(preset);if(m.timingPreset===7){const {amount,unit,qty}=m.slots[0];m.prnDose={amount,unit,qty};m.slots=[];}}
  if($('#barcode').value.trim()&&!m.barcode)throw Error('تحقق من رقم الباركود أو اتركه فارغاً.');
- if(!m.name||!m.days.length||m.slots.some(s=>!s.qty)||!m.slots.length||new Set(m.slots.map(s=>s.time)).size!==m.slots.length||m.end&&m.end<m.start)throw Error('راجع الاسم وأيام التكرار والجرعات وتواريخها، واجعل لكل موعد ساعة مختلفة.');
+ if(!m.name||!m.days.length||m.slots.some(s=>!s.qty)||(!m.slots.length&&m.timingPreset!==7)||new Set(m.slots.map(s=>s.time)).size!==m.slots.length||m.end&&m.end<m.start)throw Error('راجع الاسم وأيام التكرار والجرعات وتواريخها، واجعل لكل موعد ساعة مختلفة.');
  let effectiveFrom=null;
  if(afterDelay){
   if(!$('#approvedSchedule').checked)throw Error('أكّد مراجعة التعليمات والمواعيد.');
@@ -336,6 +375,12 @@ async function dispatch(el){
  if(a==='demo')return demo();
  if(a==='undemo'){data=demoBackup||fresh();demoBackup=null;filter='';return setTab('today')}
  if(a==='photo'||a==='rx'){const m=key?getRow(key)?.m:med;if(!m)return;return modal(a==='rx'?'صورة الوصفة':m.name,'<img class="bigimage" alt="صورة مكبّرة" src="'+esc(a==='rx'?m.rx:m.photo)+'">')}
+ if(a==='timingPreset')return applyTimingPreset(Number(el.dataset.preset));
+ if(a==='interval'&&$('#intervalStart').closest('label').hidden){
+  $('#intervalStart').closest('label').hidden=false;
+  $('#intervalStart').value=$('.st').closest('label').hidden?'':$('.st').value;
+  if(!$('#intervalStart').value){$('#intervalHelp').textContent='أدخل وقت البداية ثم اختر الفاصل.';$('#intervalStart').focus();return;}
+ }
  if(a==='interval')return setIntervalSlots(Number(el.dataset.hours));
  if(a==='manualSchedule')return manualSchedule();
  if(a==='reviseLate'){
@@ -350,12 +395,12 @@ async function dispatch(el){
   const slots=all('.slot');if(slots.length<2){toast('أضف أكثر من موعد أولاً');return;}
   const first=readSlot(slots[0]);
   if(!window.confirm('هل الوصفة تحدد الكمية والوحدة نفسهما في جميع المواعيد؟ سيُستبدل مقدار كل موعد بالكمية والوحدة المدخلتين في الموعد الأول.'))return;
-  const hours=Number($('#slots').dataset.hours)||null;$('#slots').innerHTML=slots.map(el=>slotHTML({...first,time:el.querySelector('.st').value},$('#form').value)).join('');setScheduleMode(hours);
+  const keptPreset=$('#slots').dataset.preset;const hours=Number($('#slots').dataset.hours)||null;$('#slots').innerHTML=slots.map(el=>slotHTML({...first,time:el.querySelector('.st').value},$('#form').value)).join('');setScheduleMode(hours);if(keptPreset)markPreset(Number(keptPreset));
   toast('تم النسخ. راجع جميع الجرعات حسب الوصفة.');return;
  }
  if(a==='slot'){if(all('.slot').length<12){$('#slots').insertAdjacentHTML('beforeend',slotHTML(undefined,$('#form').value));manualSchedule()}return}
  if(a==='removeSlot'){if(all('.slot').length>1){el.closest('.slot').remove();manualSchedule()}else toast('يلزم موعد واحد على الأقل');return}
- if(a==='note'){const s=$('#note'),t=el.dataset.note,parts=s.value.split('، ').filter(Boolean),selected=!parts.includes(t);s.value=(selected?parts.concat(t):parts.filter(v=>v!==t)).join('، ');el.setAttribute('aria-pressed',String(selected));return}
+ if(a==='note'){const s=$('#note'),t=el.dataset.note,parts=s.value.split('، ').filter(Boolean),selected=!parts.includes(t);s.value=(selected?parts.filter(v=>!mealLabels.includes(v)).concat(t):parts.filter(v=>v!==t)).join('، ');all('[data-note]').forEach(b=>b.setAttribute('aria-pressed',String(selected&&b===el)));return}
  if(a==='anchor'){
  $('#routinebox').innerHTML='<div class="card">'+field('مرجع الموعد','<select id="anchor"><option value="wake">وقت الاستيقاظ</option><option value="meal">وقت الوجبة</option><option value="sleep">وقت النوم</option></select>')+field('الفاصل بالدقائق (القيمة السالبة تعني قبل الوقت)',inp('offset','0','type="number" min="-720" max="720"'))+'<p id="resultTime"></p>'+btn('تطبيق على آخر موعد','setanchor')+'</div>';
  const calc=()=>{const val=data.clock[$('#anchor').value],delta=Number($('#offset').value),[h,m]=val.split(':').map(Number);if(!Number.isInteger(delta)||Math.abs(delta)>720)return '';const n=(h*60+m+delta+1440)%1440;return [Math.floor(n/60),n%60].map(x=>String(x).padStart(2,'0')).join(':')};
