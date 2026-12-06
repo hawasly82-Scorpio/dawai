@@ -162,17 +162,25 @@ function illustratedTiming(label,index,action,attrs){
  const caption=relabel?'<span class="time-caption">'+label+'<small lang="en">'+(index===7?'As needed':'Every 6 hours')+'</small></span>':'';
  return btn(art+caption,action,'timing-card',attrs+' aria-label="'+label+'"');
 }
+function clockCard(label,translation,custom){
+ const marker='<rect x="48" y="12" width="24" height="10" rx="5" fill="#fbfaf5" stroke="#77746b"/><path d="M60 12h-7a5 5 0 0 0 0 10h7z" fill="#de5351"/>';
+ const face='<circle cx="60" cy="58" r="41" fill="#faf9f4" stroke="#5d5c56" stroke-width="2.5"/><path d="M60 35v23l16 9" fill="none" stroke="#494944" stroke-width="3.5" stroke-linecap="round"/>';
+ const pencil='<g transform="rotate(38 89 83)"><rect x="84" y="65" width="10" height="29" rx="2" fill="#edb65f" stroke="#6b5940"/><path d="M84 94l5 8 5-8z" fill="#ead9bd" stroke="#6b5940"/></g>';
+ const art='<svg aria-hidden="true" viewBox="0 0 120 112">'+face+marker+(custom?pencil:'')+'</svg>';
+ return btn(art+'<strong>'+label+'</strong><small lang="en">'+translation+'</small>',custom?'manualSchedule':'interval','timing-card clock-choice',(custom?'':'data-hours="24" ')+'aria-label="'+label+'" aria-pressed="false"');
+}
 function timingControls(){
  return '<div class="timing-grid">'+timeLabels.map((label,i)=>{
   const hours=i===6?8:i===8?6:0;
   return illustratedTiming(label,i,hours?'interval':'timingPreset',(hours?'data-hours="'+hours+'"':'data-preset="'+i+'"')+' aria-pressed="false"');
- }).join('')+'</div>';
+ }).join('')+clockCard('كل 24 ساعة','Every 24 hours',false)+clockCard('مواعيد مخصصة','Custom times',true)+'</div>';
 }
 function mealControls(note){
  const parts=(note||'').split('، ');
  return '<div class="timing-grid">'+mealLabels.map((label,i)=>illustratedTiming(label,i+9,'note','data-note="'+label+'" aria-pressed="'+parts.includes(label)+'"')).join('')+'</div>';
 }
 function markPreset(index){
+ if(index!=null)$('#medform [data-a="manualSchedule"]').setAttribute('aria-pressed','false');
  $('#slots').dataset.preset=index==null?'':String(index);
  all('[data-preset]').filter(el=>el.matches('button')).forEach(el=>el.setAttribute('aria-pressed',String(index!=null&&Number(el.dataset.preset)===index)));
 }
@@ -192,7 +200,7 @@ function applyTimingPreset(index,restoring=false){
  $('#intervalHelp').textContent=prn?'عند اللزوم حسب الوصفة، دون تنبيه دوري.':count===2?'حدّد وقت كل جرعة حسب الوصفة.':'راجع وقت الجرعة حسب الوصفة.';
 }
 function intervalControls(){
- return '<fieldset class="formpicker"><legend>تكرار الجرعات حسب الوصفة</legend>'+field('وقت البداية المعتمد','<input type="time" id="intervalStart">')+timingControls()+'<div class="checks">'+[2,4,12,24].map(h=>btn(h===2?'كل ساعتين':h===4?'كل 4 ساعات':'كل '+h+' ساعة','interval','','data-hours="'+h+'" aria-pressed="false"')).join('')+btn('مواعيد مخصصة','manualSchedule')+'</div><p class="tip" id="intervalHelp">اختر وقت البداية والفاصل الموصوف. راجع الكمية لكل موعد قبل الحفظ.</p></fieldset>';
+ return '<fieldset class="formpicker"><legend>تكرار الجرعات حسب الوصفة</legend>'+field('وقت البداية المعتمد','<input type="time" id="intervalStart">')+timingControls()+'<p class="tip" id="intervalHelp">اختر وقت البداية والفاصل الموصوف. راجع الكمية لكل موعد قبل الحفظ.</p></fieldset>';
 }
 function setIntervalSlots(hours){
  const times=D.intervalTimes($('#intervalStart').value,hours);
@@ -209,7 +217,7 @@ function setIntervalSlots(hours){
  setScheduleMode(hours);return true;
 }
 function setScheduleMode(hours){
- markPreset(null);all('.st').forEach(el=>el.required=true);
+ markPreset(null);$('#medform [data-a="manualSchedule"]').setAttribute('aria-pressed',String(hours===null));all('.st').forEach(el=>el.required=true);
  const start=$('#intervalStart'),slots=$('#slots');
  slots.dataset.hours=hours===null?'':String(hours);
  start.closest('label').hidden=hours===null&&!$('#approvedDate');
@@ -241,8 +249,8 @@ function medForm(m,afterDelay=false){
   $('#intervalHelp').insertAdjacentHTML('afterend','<label class="field"><span><input type="checkbox" id="approvedSchedule" required> راجعت تعليمات الجرعة المنسية وأؤكد المواعيد الجديدة.</span></label>');
  }
  const original=all('.st').map(el=>el.value),first=original[0];
- const regular=first&&[2,4,6,8,12,24].find(h=>D.intervalTimes(first,h).join(',')===original.join(','));
- setScheduleMode(afterDelay?null:(regular??null));
+ const regular=first&&[6,8,24].find(h=>D.intervalTimes(first,h).join(',')===original.join(','));
+ setScheduleMode(afterDelay||m?.customTimes?null:(regular??null));
  if(Number.isInteger(m?.timingPreset)&&!afterDelay)applyTimingPreset(m.timingPreset,true);
  $('#intervalStart').onchange=()=>{
   const hours=Number($('#slots').dataset.hours),start=$('#intervalStart');
@@ -259,6 +267,7 @@ function medForm(m,afterDelay=false){
  };
  $('#medform').onsubmit=async ev=>{ev.preventDefault();const button=ev.submitter;button.disabled=true;
  try{const m={id:editing?.id||uid(),name:$('#name').value.trim(),barcode:gtin($('#barcode').value),strength:$('#strength').value.trim(),form:$('#form').value.trim(),why:$('#why').value.trim(),note:$('#note').value.trim(),lateNote:$('#lateNote').value.trim(),photo:photoDraft,rx:rxDraft,literature:entry.source,photoSource:entry.photoSource,start:$('#start').value,end:$('#end').value,days:all('.weekday:checked').map(e=>+e.value),slots:all('.slot').map(readSlot)};
+ if($('#medform [data-a="manualSchedule"]').getAttribute('aria-pressed')==='true')m.customTimes=true;
  const preset=$('#slots').dataset.preset;
  if(preset!==''&&preset!==undefined){m.timingPreset=Number(preset);if(m.timingPreset===7){const {amount,unit,qty}=m.slots[0];m.prnDose={amount,unit,qty};m.slots=[];}}
  if($('#barcode').value.trim()&&!m.barcode)throw Error('تحقق من رقم الباركود أو اتركه فارغاً.');
