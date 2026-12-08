@@ -25,7 +25,7 @@ $('#close').onclick=close;
 const field=(title,content)=>'<label class="field">'+title+content+'</label>';
 const inp=(id,value='',more='')=>'<input id="'+id+'" value="'+esc(value)+'" '+more+'>';
 const btn=(label,act,cls='',attr='')=>'<button type="button" class="'+cls+'" data-a="'+act+'" '+attr+'>'+label+'</button>';
-const fmt=(ms,opt)=>new Intl.DateTimeFormat('ar-SY',Object.assign({timeZone:data.plan.zone},opt)).format(ms);
+const fmt=(ms,opt)=>new Intl.DateTimeFormat(uiLang==='ar'?'ar-SY':uiLang,Object.assign({timeZone:data.plan.zone},opt)).format(ms);
 const tm=ms=>fmt(ms,{hour:'2-digit',minute:'2-digit'});
 const today=()=>D.day(Date.now(),data.plan.zone);
 const uid=()=>globalThis.crypto?.randomUUID?.()||('m'+Date.now().toString(36)+Math.random().toString(36).slice(2));
@@ -41,7 +41,7 @@ function setTab(p){page=p;render();window.scrollTo(0,0)}
 function summary(){const date=today(),rows=D.doses(data.plan,date,date),taken=rows.filter(r=>data.plan.events[r.key]?.status==='taken').length;return {rows,taken}}
 function state(r){const e=data.plan.events[r.key],now=Date.now();if(e?.status==='taken')return ['تم تناولها',''];if(e?.status==='skipped')return ['تم تخطّيها','warn'];const until=data.role==='care'?e?.careUntil:e?.until;if(until>now)return ['مؤجّلة إلى '+tm(until),'blue'];if(r.at>now)return ['قادمة','blue'];return ['بانتظار التأكيد','warn']}
 function item(r,hero=false){const e=data.plan.events[r.key],st=state(r),can=r.at<=Date.now()&&!D.closed(e),attr='data-key="'+esc(r.key)+'"';
-  return '<article class="'+(hero?'hero':'card')+'">'+(hero?'<span class="pill">'+(can?'جرعة مستحقّة':'الجرعة القادمة')+'</span>':'')+'<div class="medrow">'+pic(r.m,r.key)+'<div><h'+(hero?'2':'3')+'>'+esc(r.m.name)+'</h'+(hero?'2':'3')+'><p>'+esc(r.s.qty)+' · '+esc(r.m.strength||r.m.form)+'</p></div><strong class="clock">'+tm(r.at)+'</strong></div>'+(r.m.note?'<p>'+esc(r.m.note)+'</p>':'')+(can&&Date.now()-r.at>=60000?'<p class="tip">تأخر الموعد · '+esc(r.m.lateNote||'راجع تعليمات الجرعة المنسية في النشرة أو مع الطبيب أو الصيدلي.')+'</p>':'')+'<span class="pill '+st[1]+'">'+st[0]+'</span>'+(e?.ts?'<small> '+(e.by==='care'?'المسؤول':'المريض')+' · '+tm(e.ts)+'</small>':'')+(e?.reason?'<p>سبب التخطي · '+esc(e.reason)+'</p>':'')+(e?.ack?'<p class="dim">اطّلع المسؤول '+tm(e.ack)+'</p>':'')+(can?'<div class="actions">'+btn(data.role==='care'?'أؤكد تناول الجرعة':'تناولت الجرعة','taken','primary',attr)+btn('ذكّرني لاحقًا','snooze','',attr)+btn('تخطّي الجرعة','skipped','',attr)+(data.role==='care'&&!e?.ack?btn('اطّلعت على التنبيه','ack','',attr):'')+'</div>':'')+'</article>';
+  return '<article class="'+(hero?'hero':'card')+'">'+(hero?'<span class="pill">'+(can?'جرعة مستحقّة':'الجرعة القادمة')+'</span>':'')+'<div class="medrow">'+pic(r.m,r.key)+'<div><h'+(hero?'2':'3')+' data-original>'+esc(r.m.name)+'</h'+(hero?'2':'3')+'><p data-original>'+esc(r.s.qty)+' · '+esc(r.m.strength||r.m.form)+'</p></div><strong class="clock">'+tm(r.at)+'</strong></div>'+(r.m.note?'<p data-original>'+esc(r.m.note)+'</p>':'')+(can&&Date.now()-r.at>=60000?'<p class="tip">تأخر الموعد · '+(r.m.lateNote?'<span data-original>'+esc(r.m.lateNote)+'</span>':esc('راجع تعليمات الجرعة المنسية في النشرة أو مع الطبيب أو الصيدلي.'))+'</p>':'')+'<span class="pill '+st[1]+'">'+st[0]+'</span>'+(e?.ts?'<small> '+(e.by==='care'?'المسؤول':'المريض')+' · '+tm(e.ts)+'</small>':'')+(e?.reason?'<p>سبب التخطي · <span data-original>'+esc(e.reason)+'</span></p>':'')+(e?.ack?'<p class="dim">اطّلع المسؤول '+tm(e.ack)+'</p>':'')+(can?'<div class="actions">'+btn(data.role==='care'?'أؤكد تناول الجرعة':'تناولت الجرعة','taken','primary',attr)+btn('ذكّرني لاحقًا','snooze','',attr)+btn('تخطّي الجرعة','skipped','',attr)+(data.role==='care'&&!e?.ack?btn('اطّلعت على التنبيه','ack','',attr):'')+'</div>':'')+'</article>';
 }
 function render(){
  if(!data)return;document.body.classList.toggle('large',data.large);$('#role').textContent=data.demo?'تجربة توضيحية':data.role==='care'?'مقدّم الرعاية':'المريض';
@@ -52,6 +52,7 @@ function render(){
  if(data.pendingMeds?.length)html+='<div class="notice">أدوية محفوظة على هذا الجهاز بانتظار المزامنة · '+data.pendingMeds.length+'</div>';
  if(data.queue.length)html+='<div class="notice">حركات بانتظار المزامنة · '+data.queue.length+'</div>';
  if(page==='today'){
+   if(!spoken())html+=btn('فعّل صوت التذكير','voicePreview','voice-enable');
    const next=rows.find(r=>!D.closed(data.plan.events[r.key]));
    html+='<div class="head"><div><div class="date">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</div><h1>أدويتي اليوم</h1></div>'+(canEdit?'<div class="actions">'+btn('＋ إضافة دواء','add','primary')+'</div>':'')+'</div>';
    const pending=rows.filter(r=>r.at<=Date.now()&&!D.closed(data.plan.events[r.key])).length;
@@ -67,9 +68,9 @@ function render(){
  }else if(page==='meds'){
    html+='<div class="head"><h1>أدويتي</h1>'+(canEdit?'<div class="actions">'+btn('＋ إضافة دواء','add','primary')+'</div>':'')+'</div>';
    if(!active.length)html+='<div class="card empty-card"><span class="fallback">'+icon('pill')+'</span><h2>أدويتك في مكان واحد</h2><p>أضف الدواء الأول لتظهر هنا صورته ومواعيده.</p></div>';
-   for(const m of active){html+='<article class="card"><div class="row">'+pic(m)+'<div><h2>'+esc(m.name)+'</h2><p>'+esc([m.strength,m.form].filter(Boolean).join(' · '))+'</p></div></div><p>'+esc(m.why)+'</p>'+(m.literature?'<p>'+sourceAnchor(m.literature)+'</p>':'')+'<p>'+esc(m.note)+'</p><div class="schedule-strip">'+(m.timingPreset===7?'<span class="schedule-chip">عند اللزوم · '+esc(m.prnDose?.qty||'')+'</span>':'')+m.slots.map(s=>'<span class="schedule-chip"><b>'+esc(s.time)+'</b>'+esc(s.qty)+'</span>').join('')+'</div><p class="dim">'+m.days.map(d=>dayNames[d]).join('، ')+' | '+esc(m.start)+' — '+esc(m.end||'مستمر')+'</p><div class="actions">'+(canEdit?btn('تعديل','edit','','data-id="'+esc(m.id)+'"'):'')+(m.rx?btn('عرض الوصفة','rx','','data-id="'+esc(m.id)+'"'):'')+'</div></article>'}
+   for(const m of active){html+='<article class="card"><div class="row">'+pic(m)+'<div><h2 data-original>'+esc(m.name)+'</h2><p data-original>'+esc([m.strength,m.form].filter(Boolean).join(' · '))+'</p></div></div><p data-original>'+esc(m.why)+'</p>'+(m.literature?'<p>'+sourceAnchor(m.literature)+'</p>':'')+'<p data-original>'+esc(m.note)+'</p><div class="schedule-strip">'+(m.timingPreset===7?'<span class="schedule-chip">عند اللزوم · '+esc(m.prnDose?.qty||'')+'</span>':'')+m.slots.map(s=>'<span class="schedule-chip"><b>'+esc(s.time)+'</b><span data-original>'+esc(s.qty)+'</span></span>').join('')+'</div><p class="dim">'+m.days.map(d=>tr(dayNames[d])).join(uiLang==='ar'?'، ':', ')+' | '+esc(m.start)+' — '+esc(m.end||'مستمر')+'</p><div class="actions">'+(canEdit?btn('تعديل','edit','','data-id="'+esc(m.id)+'"'):'')+(m.rx?btn('عرض الوصفة','rx','','data-id="'+esc(m.id)+'"'):'')+'</div></article>'}
  }else if(page==='log'){
-   html+='<div class="head"><h1>سجل الجرعات</h1></div><div class="toolbar">'+btn('اليوم','period',span===1?'primary':'','data-n="1"')+btn('آخر ٧ أيام','period',span===7?'primary':'','data-n="7"')+'<select id="filter" aria-label="تصفية حسب الدواء"><option value="">جميع الأدوية</option>'+Array.from(new Map(data.plan.meds.map(m=>[m.id,m])).values()).map(m=>'<option value="'+esc(m.id)+'" '+(filter===m.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></div>';
+   html+='<div class="head"><h1>سجل الجرعات</h1></div><div class="toolbar">'+btn('اليوم','period',span===1?'primary':'','data-n="1"')+btn('آخر ٧ أيام','period',span===7?'primary':'','data-n="7"')+'<select id="filter" aria-label="تصفية حسب الدواء"><option value="">جميع الأدوية</option>'+Array.from(new Map(data.plan.meds.map(m=>[m.id,m])).values()).map(m=>'<option value="'+esc(m.id)+'" '+(filter===m.id?'selected':'')+' data-original>'+esc(m.name)+'</option>').join('')+'</select></div>';
    const list=D.doses(data.plan,D.add(today(),1-span),today()).filter(r=>(!filter||r.m.id===filter)&&r.at<=Date.now()).reverse();let prev='';
    for(const r of list){if(r.date!==prev){html+='<h2 class="section">'+fmt(r.at,{weekday:'long',day:'numeric',month:'long'})+'</h2>';prev=r.date}html+=item(r)}
    if(!list.length)html+='<p class="card">لا توجد جرعات مستحقة ضمن الفترة المحددة.</p>';
@@ -77,7 +78,7 @@ function render(){
  $('#main').innerHTML=html;
  if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()};
 }
-function carePage(){return '<h1>تجربة الهاتف</h1><div class="card"><h2>إضافة دوائي إلى الشاشة الرئيسية</h2><p>في Safari اختر «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». افتح الأيقونة من الهاتف نفسه للعودة إلى بياناتك.</p></div><div class="card"><h2>تذكير من تقويم الهاتف</h2><p>انقل مواعيد الأيام السبعة القادمة إلى تقويم الهاتف ليذكّرك حتى عند إغلاق دوائي. يتضمن الملف التوقيت فقط. عند تعديل العلاج، احذف المواعيد السابقة من التقويم وأعد الاستيراد، ثم جدّدها للأسبوع التالي.</p><div class="actions">'+btn('تصدير مواعيد ٧ أيام','calendarWeek','primary')+btn('تجربة موعد بعد دقيقتين','calendarTest')+'</div></div><div class="card"><h2>التنبيه داخل الصفحة</h2><p>اترك الصفحة مفتوحة لظهور تنبيه الجرعة. تخزّن هذه التجربة البيانات على متصفحك. تحتاج متابعة المسؤول وتنبيهات القفل إلى النسخة المشتركة المتصلة بخادم دوائي.</p>'+btn('اختبار تنبيه الشاشة','test')+'</div><div class="card"><h2>سهولة القراءة</h2>'+btn(data.large?'الخط · كبير':'تكبير الخط','large')+'</div>'}
+function carePage(){return '<h1>تجربة الهاتف</h1><section class="card"><h2>التنبيه الصوتي للجرعات</h2><p>يستمر الصوت دقيقة ويتكرر كل خمس دقائق حتى توقفه. يعمل عندما تكون صفحة دوائي نشطة.</p>'+btn(spoken()?'تجربة التنبيه الصوتي':'سماع الصوت وتفعيله','voicePreview','primary')+'</section><div class="card"><h2>إضافة دوائي إلى الشاشة الرئيسية</h2><p>في Safari اختر «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». افتح الأيقونة من الهاتف نفسه للعودة إلى بياناتك.</p></div><div class="card"><h2>تذكير من تقويم الهاتف</h2><p>انقل مواعيد الأيام السبعة القادمة إلى تقويم الهاتف ليذكّرك حتى عند إغلاق دوائي. يتضمن الملف التوقيت فقط. عند تعديل العلاج، احذف المواعيد السابقة من التقويم وأعد الاستيراد، ثم جدّدها للأسبوع التالي.</p><div class="actions">'+btn('تصدير مواعيد ٧ أيام','calendarWeek','primary')+btn('تجربة موعد بعد دقيقتين','calendarTest')+'</div></div><div class="card"><h2>التنبيه داخل الصفحة</h2><p>اترك الصفحة مفتوحة لظهور تنبيه الجرعة. تخزّن هذه التجربة البيانات على متصفحك. تحتاج متابعة المسؤول وتنبيهات القفل إلى النسخة المشتركة المتصلة بخادم دوائي.</p>'+btn('اختبار تنبيه الشاشة','test')+'</div><div class="card"><h2>سهولة القراءة</h2>'+btn(data.large?'الخط · كبير':'تكبير الخط','large')+'</div>'}
 let editing=null,photoDraft='',rxDraft='',demoBackup=null,notifOK=false;
 const formUnits = {
  'حبة':['حبة','نصف حبة','ربع حبة'], 'كبسولة':['كبسولة'], 'شراب':['مل','ملعقة صغيرة','ملعقة كبيرة'],
@@ -89,13 +90,13 @@ const formCards=[["حبة", "قرص"], ["كبسولة", "كبسولة"], ["كب�
 function glyph(path){return '<svg aria-hidden="true" viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>'}
 function formControls(value=''){
  const custom=!!value && !formUnits[value],selected=value==='مرهم'||value==='كريم'?'مرهم / كريم':value;
- const cards=formCards.map(([v,label],i)=>btn('<span class="med-card med-card-'+i+'" aria-hidden="true"></span>','chooseForm','pictobutton image-pictobutton','data-choice="'+esc(v)+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" aria-pressed="'+(v===selected)+'"')).join('');
+ const cards=formCards.map(([v,label],i)=>btn('<span class="med-card med-card-'+i+'" aria-hidden="true"></span>'+(uiLang!=='ar'?'<span>'+esc(tr(label))+'</span>':''),'chooseForm','pictobutton image-pictobutton','data-choice="'+esc(v)+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" aria-pressed="'+(v===selected)+'"')).join('');
  return '<fieldset class="formpicker"><legend>اختر شكل الدواء</legend><div class="pictogrid reference-cards">'+cards+btn(glyph('<rect x="5" y="16" width="38" height="27" rx="5"/><path d="M16 16V8h16v8M24 22v15M17 29h14"/>')+'<span>أخرى</span>','chooseForm','pictobutton other-pictobutton','data-choice="أخرى" aria-label="شكل آخر" aria-pressed="'+custom+'"')+'</div><p id="selectedForm" class="form-selection" aria-live="polite">'+esc(value||'اضغط على صورة الشكل المناسب')+'</p><input id="form" aria-label="الشكل الدوائي اليدوي" maxlength="80" placeholder="اكتب الشكل الدوائي" value="'+esc(value)+'" '+(custom?'':'hidden')+'></fieldset>';
 }
 const otherUnit='__custom__';
 function unitOptions(form,current=''){
  const opts=formUnits[form]||[];
- return '<option value="">اختر الوحدة</option>'+opts.map(x=>'<option '+(x===current?'selected':'')+'>'+esc(x)+'</option>').join('')+'<option value="'+otherUnit+'" '+(current&&!opts.includes(current)?'selected':'')+'>إدخال يدوي</option>';
+ return '<option value="">اختر الوحدة</option>'+opts.map(x=>'<option value="'+esc(x)+'" '+(x===current?'selected':'')+'>'+esc(x)+'</option>').join('')+'<option value="'+otherUnit+'" '+(current&&!opts.includes(current)?'selected':'')+'>إدخال يدوي</option>';
 }
 function slotHTML(s={time:'08:00',qty:''},form=''){
  const old=(s.qty||'').trim(),match=old.match(/^([0-9٠-٩۰-۹]+(?:[.,٫/][0-9٠-٩۰-۹]+)?)\s+(.+)$/u);
@@ -159,7 +160,7 @@ const mealLabels=['على معدة فارغة','قبل الطعام','مع ال�
 function illustratedTiming(label,index,action,attrs){
  const relabel=index===7||index===8;
  const art='<span aria-hidden="true" class="timing-art art-'+index+'"></span>';
- const caption=relabel?'<span class="time-caption">'+label+'<small lang="en">'+(index===7?'As needed':'Every 6 hours')+'</small></span>':'';
+ const caption=(relabel||uiLang!=='ar')?'<span class="time-caption">'+label+'<small lang="en">'+(uiLang==='ar'?(index===7?'As needed':'Every 6 hours'):'')+'</small></span>':'';
  return btn(art+caption,action,'timing-card',attrs+' aria-label="'+label+'"');
 }
 function clockCard(label,translation,custom){
@@ -237,7 +238,7 @@ function manualSchedule(){
  setScheduleMode(null);$('#intervalHelp').textContent='حدد أوقات الجرعات حسب الوصفة.';
 }
 function lateNotice(r){
- return '<div class="card"><h3>تأخر موعد الجرعة</h3><p>الموعد الأصلي: '+esc(tm(r.at))+' · الوقت الحالي: '+esc(tm(Date.now()))+'</p><p>تعليمات التأخر أو الجرعة المنسية: '+esc(r.m.lateNote||'لم تُسجّل تعليمات لهذا الدواء. راجع النشرة أو الطبيب أو الصيدلي قبل اتخاذ قرار بشأن الجرعة أو تعديل مواعيدها.')+'</p><p>لا تغيّر الجرعة أو تضاعفها أو تعدّل الفاصل من تلقاء نفسك. سجّل التناول فقط إذا تم فعلاً.</p></div>';
+ return '<div class="card"><h3>تأخر موعد الجرعة</h3><p>الموعد الأصلي: '+esc(tm(r.at))+' · الوقت الحالي: '+esc(tm(Date.now()))+'</p><p>تعليمات التأخر أو الجرعة المنسية: '+(r.m.lateNote?'<span data-original>'+esc(r.m.lateNote)+'</span>':esc('لم تُسجّل تعليمات لهذا الدواء. راجع النشرة أو الطبيب أو الصيدلي قبل اتخاذ قرار بشأن الجرعة أو تعديل مواعيدها.'))+'</p><p>لا تغيّر الجرعة أو تضاعفها أو تعدّل الفاصل من تلقاء نفسك. سجّل التناول فقط إذا تم فعلاً.</p></div>';
 }
 function medForm(m,afterDelay=false){
  editing=m;photoDraft=m?.photo||'';rxDraft=m?.rx||'';
@@ -324,7 +325,7 @@ async function apply(key,action,reason='',until=0){
  if(D.closed(data.plan.events[key])){close();render();return}
  const q={id:uid(),key,action,reason,until,time:Date.now()};
  if(data.token)data.queue.push(q);
- D.record(data.plan.events,key,action,data.role,q.time,reason,until);await persist();close();render();
+ D.record(data.plan.events,key,action,data.role,q.time,reason,until);voiceTick(true);await persist();close();render();
  if(data.token)await sync();await refreshAlarms();toast(data.queue.length?'محفوظ على الجهاز وبانتظار المزامنة':'تم حفظ الحالة')
 }
 async function refreshAlarms(){
@@ -365,6 +366,7 @@ function connectionForm(join){
 }
 async function dispatch(el){
  const a=el.dataset.a,id=el.dataset.id,key=el.dataset.key;
+ if(a==='voicePreview')return previewVoice();
  const med=id&&data.plan.meds.filter(m=>m.id===id).at(-1);
  if(['look','result','usePhoto','useName','readPhoto','moreResults','ocrLine','ocrStrength'].includes(a))return entryAction(a,el);
  if(a==='correctStrength'){const value=prompt('صحّح قراءة التركيز كما يظهر على العبوة', $('#strength').value);if(value!==null){$('#strength').value=value.trim().slice(0,100);drawPhoto(entry)}return}
@@ -419,7 +421,7 @@ async function dispatch(el){
  if(a==='period'){span=+el.dataset.n;return render()}
  if(a==='taken'||a==='ack'){if(a==='ack')return apply(key,a);
   const r=getRow(key),late=Date.now()-r.at>=60000;
-  modal('تأكيد تناول الجرعة','<p>'+esc(r.m.name)+' · '+esc(r.s.qty)+' · '+tm(r.at)+'</p>'+(late?lateNotice(r):'')+btn('تأكيد التناول الآن','confirmTaken','primary','data-key="'+esc(key)+'"'));return}
+  modal('تأكيد تناول الجرعة','<p><span data-original>'+esc(r.m.name)+'</span> · <span data-original>'+esc(r.s.qty)+'</span> · '+tm(r.at)+'</p>'+(late?lateNotice(r):'')+btn('تأكيد التناول الآن','confirmTaken','primary','data-key="'+esc(key)+'"'));return}
  if(a==='confirmTaken'){
   const r=getRow(key),late=r&&Date.now()-r.at>=60000;
   await apply(key,'taken');
@@ -451,21 +453,14 @@ async function dispatch(el){
  if(a==='saveroutine'){for(const k of Object.keys(data.clock))if(!$('#'+k).value)throw Error('أكمل الأوقات');for(const k of Object.keys(data.clock))data.clock[k]=$('#'+k).value;await persist();close();return render()}
 }
 document.addEventListener('click',async e=>{const el=e.target.closest('[data-a]');if(!el||el.disabled)return;el.disabled=true;try{await dispatch(el)}catch(err){msg(err)}finally{el.disabled=false}});
-function inPageAlarm(){
- if(data.demo||document.hidden||$('#dialog').open)return;
- const n=Date.now(),d=today(),rows=D.doses(data.plan,D.add(d,-1),d);
- const due=rows.filter(r=>{const at=D.alertAt(r,data.plan.events[r.key],data.role,data.plan),k=r.key+'@'+at;return at<=n&&n-at<90000&&!alarmSeen.has(k)});
- if(!due.length)return;for(const r of due)alarmSeen.add(r.key+'@'+D.alertAt(r,data.plan.events[r.key],data.role,data.plan));
- navigator.vibrate?.([180,100,180]);modal(data.role==='care'?'تنبيه للمتابعة':'حان موعد الجرعة',due.map(r=>item(r)).join(''));
-}
 window.dawaiResume=async()=>{if(!ready)return;await sync();await refreshAlarms();if(!$('#dialog').open)render()};
 (async()=>{
  try{
   let raw;if(native){raw=await bridge('load');notifOK=await bridge('permitted')}else{db=await openDB();raw=await idb('readonly',s=>s.get('state'))}
-  data=raw?JSON.parse(raw):fresh();ready=true;render();
+  data=raw?JSON.parse(raw):fresh();await initPreferences();ready=true;render();voiceTick(true);
   if(!native&&/^https?:$/.test(location.protocol)&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
   await sync();await refreshAlarms();
-  setInterval(()=>{if(!document.hidden){if(!$('#dialog').open)render();inPageAlarm()}},12000);
+  setInterval(()=>{if(!document.hidden){if(!$('#dialog').open)render()}},12000);
   setInterval(()=>{if(!document.hidden)sync().catch(msg)},20000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)window.dawaiResume().catch(msg)});
   window.addEventListener('online',()=>sync().catch(msg));
@@ -502,7 +497,7 @@ function lookupBarcode(e){
  const unique=new Map(rows.map(m=>[m.name+'|'+m.strength,m]));
  if(unique.size===1){
   const m=unique.values().next().value;e.barcodeMatch=m;
-  status.innerHTML='<div class="barcode-match">'+(m.photo?'<img src="'+esc(m.photo)+'" alt="صورة العبوة المحفوظة">':'')+'<div><strong>'+esc(m.name)+'</strong><p>'+esc(m.strength||'التركيز غير مسجل')+'</p>'+btn('استخدام بيانات العبوة','barcodeUse')+'</div></div>';
+  status.innerHTML='<div class="barcode-match">'+(m.photo?'<img src="'+esc(m.photo)+'" alt="صورة العبوة المحفوظة">':'')+'<div><strong data-original>'+esc(m.name)+'</strong><p>'+esc(m.strength||'التركيز غير مسجل')+'</p>'+btn('استخدام بيانات العبوة','barcodeUse')+'</div></div>';
  }else status.textContent=unique.size>1?'هناك أكثر من بطاقة لهذا الرمز. راجع العبوة وأدخل الاسم والتركيز يدوياً.':'لا توجد مطابقة موثقة للرمز في بياناتك المحفوظة. صوّر واجهة العبوة أو ابحث بالاسم، ثم احفظ الرمز لسهولة التعرف عليه لاحقاً.';
 }
 async function readBarcode(e,file){

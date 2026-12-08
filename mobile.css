@@ -30,3 +30,4 @@ input,textarea,select,.grid>* {min-width:0}
  .savebar{background:#faf9f5}.toolbar{gap:6px;max-width:100%}.toolbar>*{max-width:100%}
 }
 @media(min-width:480px) and (max-width:700px){.timing-grid,.reference-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+header>div{flex-wrap:wrap;gap:6px}#language-switch{margin-inline-start:auto;min-height:44px;font-size:.88rem}#languages,#voice-alert{padding:1.2rem;width:min(92vw,400px);color:#163d38}#languages button{display:block;width:100%;margin-block:5px;min-height:44px}#voice-alert button,.voice-enable{min-height:48px}#voice-alert button{width:100%;margin-top:8px}.voice-enable{margin-bottom:10px}html[dir=ltr] .field,html[dir=ltr] main,html[dir=ltr] dialog{text-align:start}
