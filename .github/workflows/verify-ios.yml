@@ -1,5 +1,6 @@
 name: Build iOS alarm app
 on:
+  workflow_dispatch:
   push:
     paths:
       - 'native/ios/**'
@@ -8,7 +9,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
