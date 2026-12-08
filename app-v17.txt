@@ -16,7 +16,7 @@ function bridge(op,arg={}){return new Promise((resolve,reject)=>{const id=++seq;
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('dawai-one',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 function idb(mode,fn){return new Promise((res,rej)=>{const t=db.transaction('kv',mode),r=fn(t.objectStore('kv'));t.oncomplete=()=>res(r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(Error('تعذّر حفظ البيانات'))})}
 function fresh(){return {plan:D.blank(zone),role:'patient',edit:true,token:'',base:'',queue:[],privacy:true,large:false,demo:false,linked:false,clock:{wake:'07:00',meal:'08:00',sleep:'22:00'}}}
-function save(){const snap=JSON.stringify(data);writing=writing.catch(()=>{}).then(()=>native?bridge('store',{value:snap}):idb('readwrite',s=>s.put(snap,'state')));return writing}
+function save(){const snap=JSON.stringify(data);writing=writing.catch(()=>{}).then(()=>native?bridge('store',{value:snap}):idb('readwrite',s=>s.put(snap,'state')));return writing.then(()=>window.refreshDeviceAlarms())}
 function toast(t){$('#toast').textContent=t;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#toast').textContent='',4500)}
 function msg(e){toast(e.message||'تعذرت العملية');if($('#dialog').open){let el=$('#problem');if(!el){el=document.createElement('p');el.id='problem';el.className='notice';$('#inside').prepend(el)}el.textContent=e.message||'تعذرت العملية'}}
 function modal(title,body){$('#dlgtitle').textContent=title;$('#inside').innerHTML=body;if(!$('#dialog').open)$('#dialog').showModal()}
@@ -78,7 +78,7 @@ function render(){
  $('#main').innerHTML=html;
  if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()};
 }
-function carePage(){return '<h1>تجربة الهاتف</h1><section class="card"><h2>التنبيه الصوتي للجرعات</h2><p>يستمر الصوت دقيقة ويتكرر كل خمس دقائق حتى توقفه. يعمل عندما تكون صفحة دوائي نشطة.</p>'+btn(spoken()?'تجربة التنبيه الصوتي':'سماع الصوت وتفعيله','voicePreview','primary')+'</section><div class="card"><h2>إضافة دوائي إلى الشاشة الرئيسية</h2><p>في Safari اختر «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». افتح الأيقونة من الهاتف نفسه للعودة إلى بياناتك.</p></div><div class="card"><h2>تذكير من تقويم الهاتف</h2><p>انقل مواعيد الأيام السبعة القادمة إلى تقويم الهاتف ليذكّرك حتى عند إغلاق دوائي. يتضمن الملف التوقيت فقط. عند تعديل العلاج، احذف المواعيد السابقة من التقويم وأعد الاستيراد، ثم جدّدها للأسبوع التالي.</p><div class="actions">'+btn('تصدير مواعيد ٧ أيام','calendarWeek','primary')+btn('تجربة موعد بعد دقيقتين','calendarTest')+'</div></div><div class="card"><h2>التنبيه داخل الصفحة</h2><p>اترك الصفحة مفتوحة لظهور تنبيه الجرعة. تخزّن هذه التجربة البيانات على متصفحك. تحتاج متابعة المسؤول وتنبيهات القفل إلى النسخة المشتركة المتصلة بخادم دوائي.</p>'+btn('اختبار تنبيه الشاشة','test')+'</div><div class="card"><h2>سهولة القراءة</h2>'+btn(data.large?'الخط · كبير':'تكبير الخط','large')+'</div>'}
+function carePage(){return '<h1>تجربة الهاتف</h1>'+lockSection()+'<section class="card"><h2>التنبيه الصوتي للجرعات</h2><p>يستمر الصوت دقيقة ويتكرر كل خمس دقائق حتى توقفه. يعمل عندما تكون صفحة دوائي نشطة.</p>'+btn(spoken()?'تجربة التنبيه الصوتي':'سماع الصوت وتفعيله','voicePreview','primary')+'</section><div class="card"><h2>إضافة دوائي إلى الشاشة الرئيسية</h2><p>في Safari اختر «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». افتح الأيقونة من الهاتف نفسه للعودة إلى بياناتك.</p></div><div class="card"><h2>تذكير من تقويم الهاتف</h2><p>انقل مواعيد الأيام السبعة القادمة إلى تقويم الهاتف ليذكّرك حتى عند إغلاق دوائي. يتضمن الملف التوقيت فقط. عند تعديل العلاج، احذف المواعيد السابقة من التقويم وأعد الاستيراد، ثم جدّدها للأسبوع التالي.</p><div class="actions">'+btn('تصدير مواعيد ٧ أيام','calendarWeek','primary')+btn('تجربة موعد بعد دقيقتين','calendarTest')+'</div></div><div class="card"><h2>التنبيه داخل الصفحة</h2><p>اترك الصفحة مفتوحة لظهور تنبيه الجرعة. تخزّن هذه التجربة البيانات على متصفحك. تحتاج متابعة المسؤول وتنبيهات القفل إلى النسخة المشتركة المتصلة بخادم دوائي.</p>'+btn('اختبار تنبيه الشاشة','test')+'</div><div class="card"><h2>سهولة القراءة</h2>'+btn(data.large?'الخط · كبير':'تكبير الخط','large')+'</div>'}
 let editing=null,photoDraft='',rxDraft='',demoBackup=null,notifOK=false;
 const formUnits = {
  'حبة':['حبة','نصف حبة','ربع حبة'], 'كبسولة':['كبسولة'], 'شراب':['مل','ملعقة صغيرة','ملعقة كبيرة'],
@@ -366,6 +366,7 @@ function connectionForm(join){
 }
 async function dispatch(el){
  const a=el.dataset.a,id=el.dataset.id,key=el.dataset.key;
+ if(['lockOn','lockOff','lockStop','copyClock'].includes(a))return lockAction(a);
  if(a==='voicePreview')return previewVoice();
  const med=id&&data.plan.meds.filter(m=>m.id===id).at(-1);
  if(['look','result','usePhoto','useName','readPhoto','moreResults','ocrLine','ocrStrength'].includes(a))return entryAction(a,el);
@@ -457,7 +458,7 @@ window.dawaiResume=async()=>{if(!ready)return;await sync();await refreshAlarms()
 (async()=>{
  try{
   let raw;if(native){raw=await bridge('load');notifOK=await bridge('permitted')}else{db=await openDB();raw=await idb('readonly',s=>s.get('state'))}
-  data=raw?JSON.parse(raw):fresh();await initPreferences();ready=true;render();voiceTick(true);
+  data=raw?JSON.parse(raw):fresh();await initPreferences();ready=true;await window.refreshDeviceAlarms();render();voiceTick(true);
   if(!native&&/^https?:$/.test(location.protocol)&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
   await sync();await refreshAlarms();
   setInterval(()=>{if(!document.hidden){if(!$('#dialog').open)render()}},12000);

@@ -1,0 +1,21 @@
+name: Dawai
+options:
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  Dawai:
+    type: application
+    platform: iOS
+    sources: [Dawai.swift, Sounds]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.dawai.reminders
+      PRODUCT_NAME: Dawai
+      SWIFT_VERSION: "5.0"
+      CURRENT_PROJECT_VERSION: "176"
+      MARKETING_VERSION: "1.7.6"
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_CFBundleDisplayName: دوائي
+      INFOPLIST_KEY_NSAlarmKitUsageDescription: يستخدم دوائي المنبّه لتذكيرك بمواعيد أدويتك حتى عندما يكون الهاتف مقفلاً.
+      INFOPLIST_KEY_NSCameraUsageDescription: تصوير عبوة دوائك لإضافتها إلى جدول الجرعات.
+      INFOPLIST_KEY_NSPhotoLibraryUsageDescription: اختيار صورة لعبوة الدواء.
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES

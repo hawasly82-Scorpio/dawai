@@ -103,6 +103,7 @@ function scanDue(now){
 }
 function voiceTick(force=false){
  if(!ready||document.hidden)return;
+ if(lockActive&&!testStart){if(voiceDialog.open)voiceDialog.close();if(burst)cancelSound();return}
  const now=Date.now();
  if(!data.demo&&(force||now-lastScan>=4000)){
   const before=JSON.stringify(pending);scanDue(now);lastScan=now;if(JSON.stringify(pending)!==before)saveRing();
@@ -129,7 +130,7 @@ async function initPreferences(){
  const button=document.createElement('button');button.id='language-switch';button.textContent='العربية / English';button.onclick=languageMenu;
  document.querySelector('header>div').append(button);
  const originalConfirm=window.confirm.bind(window),originalPrompt=window.prompt.bind(window);
- window.confirm=s=>originalConfirm(tr(s));window.prompt=(s,v)=>originalPrompt(tr(s),v);
+ window.confirm=s=>originalConfirm(tr(s));window.prompt=(s,v)=>originalPrompt(s==='DawaiDeviceAlarm'?s:tr(s),v);
  new MutationObserver(list=>{for(const r of list){if(r.type==='characterData')displayLanguage(r.target);else for(const n of r.addedNodes)displayLanguage(n)}}).observe(document.body,{subtree:true,childList:true,characterData:true});
  displayLanguage(document.body);
  document.addEventListener('pointerdown',()=>{if(spoken())unlock().catch(()=>{})},{capture:true});
