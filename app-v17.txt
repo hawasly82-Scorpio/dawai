@@ -88,10 +88,25 @@ const formUnits = {
 Object.assign(formUnits,{"كبسولة هلامية": ["كبسولة"], "أقراص فوارة": ["قرص", "نصف قرص"], "أقراص مص": ["قرص"], "قطرات فموية": ["قطرة", "مل"], "أمبولة": ["أمبولة", "مل", "وحدة"], "قارورة (فيال)": ["قارورة", "مل", "وحدة"], "كيس وريدي": ["مل", "كيس"], "مرهم / كريم": ["تطبيق", "غرام"], "لوشن / سائل موضعي": ["تطبيق", "مل"], "قطرة العين": ["قطرة"], "بخاخ أنفي": ["بخّة"], "بخاخ استنشاق": ["بخّة"], "جهاز المسحوق الجاف": ["استنشاق", "جرعة"]});
 const formCards=[["حبة", "قرص"], ["كبسولة", "كبسولة"], ["كبسولة هلامية", "كبسولة هلامية"], ["شراب", "شراب"], ["كيس", "مسحوق / أكياس"], ["أقراص فوارة", "أقراص فوارة"], ["أقراص مص", "أقراص مص"], ["قطرات فموية", "قطرات فموية"], ["حقنة", "حقنة"], ["أمبولة", "أمبولة"], ["قارورة (فيال)", "قارورة (فيال)"], ["كيس وريدي", "كيس وريدي"], ["مرهم / كريم", "مرهم / كريم"], ["لوشن / سائل موضعي", "لوشن / سائل موضعي"], ["لصقة", "لصقة جلدية"], ["تحميلة", "تحميلة"], ["قطرة العين", "قطرة العين"], ["بخاخ أنفي", "بخاخ أنفي"], ["بخاخ استنشاق", "بخاخ استنشاق"], ["جهاز المسحوق الجاف", "جهاز المسحوق الجاف"]];
 function glyph(path){return '<svg aria-hidden="true" viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>'}
+const commonForms=new Set(['حبة','كبسولة','شراب','حقنة','مرهم / كريم','قطرة العين']);
+const commonTiming=new Set(['مرتين يومياً','قبل النوم','كل 6 ساعات','كل 8 ساعات']);
+const pickerLabels={
+ ar:['عرض الكل','عرض المختصر'],en:['Show all','Show fewer'],fr:['Tout afficher','Réduire'],de:['Alle anzeigen','Weniger anzeigen'],es:['Ver todo','Ver menos'],tr:['Tümünü göster','Daha az göster']
+};
+function pickerToggle(id){
+ const labels=pickerLabels[uiLang]||pickerLabels.ar;
+ return btn(labels[0],'togglePicker','picker-toggle','aria-controls="'+id+'" aria-expanded="false"');
+}
+function togglePicker(button){
+ const grid=document.getElementById(button.getAttribute('aria-controls'));
+ const expanded=grid.classList.toggle('expanded');
+ button.setAttribute('aria-expanded',String(expanded));
+ button.textContent=(pickerLabels[uiLang]||pickerLabels.ar)[expanded?1:0];
+}
 function formControls(value=''){
  const custom=!!value && !formUnits[value],selected=value==='مرهم'||value==='كريم'?'مرهم / كريم':value;
- const cards=formCards.map(([v,label],i)=>btn('<span class="med-card med-card-'+i+'" aria-hidden="true"></span>'+(uiLang!=='ar'?'<span>'+esc(tr(label))+'</span>':''),'chooseForm','pictobutton image-pictobutton','data-choice="'+esc(v)+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" aria-pressed="'+(v===selected)+'"')).join('');
- return '<fieldset class="formpicker"><legend>اختر شكل الدواء</legend><div class="pictogrid reference-cards">'+cards+btn(glyph('<rect x="5" y="16" width="38" height="27" rx="5"/><path d="M16 16V8h16v8M24 22v15M17 29h14"/>')+'<span>أخرى</span>','chooseForm','pictobutton other-pictobutton','data-choice="أخرى" aria-label="شكل آخر" aria-pressed="'+custom+'"')+'</div><p id="selectedForm" class="form-selection" aria-live="polite">'+esc(value||'اضغط على صورة الشكل المناسب')+'</p><input id="form" aria-label="الشكل الدوائي اليدوي" maxlength="80" placeholder="اكتب الشكل الدوائي" value="'+esc(value)+'" '+(custom?'':'hidden')+'></fieldset>';
+ const cards=formCards.map(([v,label],i)=>btn('<span class="med-card med-card-'+i+'" aria-hidden="true"></span>'+(uiLang!=='ar'?'<span>'+esc(tr(label))+'</span>':''),'chooseForm','pictobutton image-pictobutton',(commonForms.has(v)?'':'data-extra ' )+'data-choice="'+esc(v)+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" aria-pressed="'+(v===selected)+'"')).join('');
+ return '<fieldset class="formpicker"><legend>اختر شكل الدواء</legend>'+pickerToggle('form-options')+'<div id="form-options" class="pictogrid reference-cards compact-picker">'+cards+btn(glyph('<rect x="5" y="16" width="38" height="27" rx="5"/><path d="M16 16V8h16v8M24 22v15M17 29h14"/>')+'<span>أخرى</span>','chooseForm','pictobutton other-pictobutton','data-extra data-choice="أخرى" aria-label="شكل آخر" aria-pressed="'+custom+'"')+'</div><p id="selectedForm" class="form-selection" aria-live="polite">'+esc(value||'اضغط على صورة الشكل المناسب')+'</p><input id="form" aria-label="الشكل الدوائي اليدوي" maxlength="80" placeholder="اكتب الشكل الدوائي" value="'+esc(value)+'" '+(custom?'':'hidden')+'></fieldset>';
 }
 const otherUnit='__custom__';
 function unitOptions(form,current=''){
@@ -171,9 +186,9 @@ function clockCard(label,translation,custom){
  return btn(art+'<strong>'+label+'</strong><small lang="en">'+translation+'</small>',custom?'manualSchedule':'interval','timing-card clock-choice',(custom?'':'data-hours="24" ')+'aria-label="'+label+'" aria-pressed="false"');
 }
 function timingControls(){
- return '<div class="timing-grid">'+timeLabels.map((label,i)=>{
+ return pickerToggle('time-options')+'<div id="time-options" class="timing-grid compact-picker">'+timeLabels.map((label,i)=>{
   const hours=i===6?8:i===8?6:0;
-  return illustratedTiming(label,i,hours?'interval':'timingPreset',(hours?'data-hours="'+hours+'"':'data-preset="'+i+'"')+' aria-pressed="false"');
+  return illustratedTiming(label,i,hours?'interval':'timingPreset',(commonTiming.has(label)?'':'data-extra ')+(hours?'data-hours="'+hours+'"':'data-preset="'+i+'"')+' aria-pressed="false"');
  }).join('')+clockCard('كل 24 ساعة','Every 24 hours',false)+clockCard('مواعيد مخصصة','Custom times',true)+'</div>';
 }
 function mealControls(note){
@@ -368,6 +383,7 @@ async function dispatch(el){
  const a=el.dataset.a,id=el.dataset.id,key=el.dataset.key;
  if(['lockOn','lockOff','lockStop','copyClock'].includes(a))return lockAction(a);
  if(a==='voicePreview')return previewVoice();
+ if(a==='togglePicker')return togglePicker(el);
  const med=id&&data.plan.meds.filter(m=>m.id===id).at(-1);
  if(['look','result','usePhoto','useName','readPhoto','moreResults','ocrLine','ocrStrength'].includes(a))return entryAction(a,el);
  if(a==='correctStrength'){const value=prompt('صحّح قراءة التركيز كما يظهر على العبوة', $('#strength').value);if(value!==null){$('#strength').value=value.trim().slice(0,100);drawPhoto(entry)}return}

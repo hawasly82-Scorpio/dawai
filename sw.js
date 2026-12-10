@@ -1,6 +1,6 @@
 const base=new URL(self.registration.scope);
 const prefix='dawai-pages-'+base.pathname+':';
-const shell=prefix+'v176';
+const shell=prefix+'v177';
 const assets=['./','icon.png','apple-touch-icon.png','manifest.webmanifest','mobile.css','calendar.js','base-v16.html','lang-en.json','lang-ar.json','preferences.js','lock-alarms.js','senior.css','app-v17.txt'].map(path=>new URL(path,base).href);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(shell);
